@@ -74,7 +74,41 @@ const SETUP_SCRIPT = `(function () {
     }
   }
 
+  // The welcome sheet opens on first visit and covers the install button.
+  // Dismiss it as a guest (same as its own close button) so the button is
+  // reachable; never touch a sign-in sheet the user opened themselves.
+  function dismissWelcome() {
+    try {
+      if (window.authMode !== "welcome") return;
+      var modal = document.getElementById("auth-modal");
+      if (!modal || !modal.classList.contains("open")) return;
+      if (typeof window.continueAsGuest === "function") window.continueAsGuest();
+      else if (typeof window.closeAuthModal === "function") window.closeAuthModal(true);
+    } catch (e) {}
+  }
+
+  // Bring "Save to Vega" into view once the sheet is out of the way.
+  var revealed = false;
+  function reveal() {
+    if (revealed) return;
+    var btn = document.getElementById("install-btn");
+    if (!btn) return;
+    try {
+      var modal = document.getElementById("auth-modal");
+      if (modal && modal.classList.contains("open")) return;
+      var vh = window.innerHeight || 0;
+      var rect = btn.getBoundingClientRect();
+      if (vh && rect.top >= 0 && rect.bottom <= vh) {
+        revealed = true;
+        return;
+      }
+      btn.scrollIntoView({ block: "center", behavior: "smooth" });
+      revealed = true;
+    } catch (e) {}
+  }
+
   function patch() {
+    dismissWelcome();
     var btn = document.getElementById("install-btn");
     if (btn) {
       if (btn.getAttribute("data-vega-save") !== "1") {
@@ -99,6 +133,7 @@ const SETUP_SCRIPT = `(function () {
       };
       window.installProfileStremio.__vegaSave = true;
     }
+    reveal();
   }
 
   patch();
@@ -137,8 +172,7 @@ export async function openSetupPage(providerContext: ProviderContext): Promise<s
   if (typeof openWebView !== "function") return "";
   try {
     const result = await openWebView(HELP_URL, {
-      title: "Save your CNCVerse addon to Vega",
-      description: 'Tap "Save to Vega" on this page. The addon link is saved for you - no copying or pasting.',
+      title: "CNCVerse",
       force: true,
       injectedJavaScript: SETUP_SCRIPT,
     });
