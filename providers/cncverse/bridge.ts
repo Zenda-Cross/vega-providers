@@ -3,16 +3,36 @@ import { ProviderContext } from "../types";
 /** Default CNCVerse Bridge (Stremio addon) endpoint. */
 export const DEFAULT_BRIDGE = "https://cncverse.dpdns.org";
 
+/**
+ * Accepts whatever the bridge app shows the user — a full addon URL such as
+ * `http://192.168.1.5:8080/manifest.json`, a `stremio://` install link, a
+ * manifest URL with a trailing slash or query — and returns the base URL the
+ * rest of the provider appends paths to. Returns "" when it is not a URL.
+ */
+export function normalizeBridge(value: unknown): string {
+  let base = String(value || "").trim();
+  if (!base) return "";
+  base = base.replace(/^stremio:\/\//i, "https://");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(base)) base = `https://${base}`;
+  base = base
+    .split("#")[0]
+    .split("?")[0]
+    .replace(/\/+$/, "")
+    .replace(/\/manifest\.json$/i, "")
+    .replace(/\/+$/, "");
+  if (/\s/.test(base)) return "";
+  return /^https?:\/\/[^/]+(\/.*)?$/i.test(base) ? base : "";
+}
+
 /** Reads the optional user override from provider settings. */
 export async function getBridge(providerContext: ProviderContext): Promise<string> {
-  let custom = "";
+  let custom: unknown = "";
   try {
-    custom = (await providerContext.kvStore?.get<string>("cncverse_bridgeUrl")) || "";
+    custom = await providerContext.kvStore?.get<string>("cncverse_bridgeUrl");
   } catch {
     custom = "";
   }
-  const base = String(custom || DEFAULT_BRIDGE).trim().replace(/\/+$/, "");
-  return /^https?:\/\//i.test(base) ? base : DEFAULT_BRIDGE;
+  return normalizeBridge(custom) || DEFAULT_BRIDGE;
 }
 
 /** Reads one saved setting, falling back when unset or unavailable. */
@@ -107,12 +127,20 @@ export async function getJson(
   timeout = 60000,
 ): Promise<any> {
   const base = await getBridge(providerContext);
-  const response = await providerContext.axios.get(base + path, {
-    headers: { ...providerContext.commonHeaders, Accept: "application/json" },
-    signal,
-    timeout,
-  });
-  return toObject(response?.data);
+  try {
+    const response = await providerContext.axios.get(base + path, {
+      headers: { ...providerContext.commonHeaders, Accept: "application/json" },
+      signal,
+      timeout,
+    });
+    return toObject(response?.data);
+  } catch (error: any) {
+    if (error?.name === "CanceledError" || error?.name === "AbortError" || error?.code === "ERR_CANCELED") {
+      throw error;
+    }
+    // A pasted manifest URL that is wrong or offline should say so.
+    throw new Error(`CNCVerse: cannot reach ${base} (${error?.message || "request failed"})`);
+  }
 }
 
 /** Runs `fn` over `items` with at most `limit` in flight; failures become null. */

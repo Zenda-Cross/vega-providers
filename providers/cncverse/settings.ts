@@ -30,10 +30,10 @@ export const getSettingsSchema = async function ({
     {
       key: "cncverse_bridgeUrl",
       type: "text",
-      label: "Bridge URL",
+      label: "Bridge manifest URL",
       description:
-        "CNCVerse Bridge addon to read. Leave empty to use the public server; set your own address if you self-host the bridge.",
-      placeholder: "https://cncverse.dpdns.org",
+        "Paste the addon URL shown in the CNCVerse Bridge app (it looks like http://192.168.1.5:8080/manifest.json) to use your own instance. A plain host works too. Leave empty to use the public server.",
+      placeholder: "http://192.168.1.5:8080/manifest.json",
       defaultValue: "",
     },
     {
