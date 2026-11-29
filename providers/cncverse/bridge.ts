@@ -172,7 +172,8 @@ export async function openSetupPage(providerContext: ProviderContext): Promise<s
   if (typeof openWebView !== "function") return "";
   try {
     const result = await openWebView(HELP_URL, {
-      title: "CNCVerse",
+      title: "Configure the settings",
+      description: "Click Save to Vega to add.",
       force: true,
       injectedJavaScript: SETUP_SCRIPT,
     });

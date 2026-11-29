@@ -20,7 +20,7 @@
   {
     "display_name": "CNCVerse",
     "value": "cncverse",
-    "version": "1.6",
+    "version": "1.7",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/cncverse.png",
     "type": "global",
     "disabled": false,
@@ -445,7 +445,7 @@
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kickAssAnime.png",
     "display_name": "KickAssAnime",
     "value": "kickAssAnime",
-    "version": "1.6",
+    "version": "1.7",
     "type": "anime",
     "disabled": false
   },
@@ -461,7 +461,7 @@
   {
     "display_name": "Everything",
     "value": "everything",
-    "version": "1.6",
+    "version": "1.7",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/everything.png",
     "type": "global",
     "disabled": true
@@ -565,7 +565,7 @@
   {
     "display_name": "LiveTG TV",
     "value": "liveTgTv",
-    "version": "1.6",
+    "version": "1.7",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/liveTgTv.jpg",
     "type": "global",
     "disabled": false,
