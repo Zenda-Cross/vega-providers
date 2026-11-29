@@ -5,6 +5,7 @@ import {
   getBridge,
   hiddenCatalogs,
   makeRef,
+  openSetupPage,
   SETUP_FILTER,
   SETUP_HELP_FILTER,
 } from "./bridge";
@@ -28,11 +29,17 @@ export const catalog = async (params?: {
 }): Promise<Catalog[]> => {
   const providerContext = params?.providerContext;
   if (!providerContext) return FALLBACK;
-  // Every user runs their own bridge, so there is nothing to show before the
-  // manifest URL is saved; tapping this entry opens the CNCVerse page, where
-  // its install button saves the addon link into this provider.
+  // Every user runs their own bridge. The app calls this function again when
+  // it refreshes the catalog list, so connect here instead of waiting for the
+  // user to tap a tile: the page's install button saves the manifest URL, and
+  // this same call returns the bridge catalogs right after it closes.
   if (!(await getBridge(providerContext))) {
-    return [{ title: "Connect CNCVerse", filter: SETUP_HELP_FILTER }];
+    const saved = await openSetupPage(providerContext);
+    if (!saved) {
+      // Cancelled, blocked, or an app build without injected scripts: leave a
+      // tappable entry that retries the same flow from getPosts.
+      return [{ title: "Connect CNCVerse", filter: SETUP_HELP_FILTER }];
+    }
   }
   let list;
   try {
