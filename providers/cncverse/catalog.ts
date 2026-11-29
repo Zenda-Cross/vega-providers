@@ -1,5 +1,13 @@
 import { Catalog, ProviderContext } from "../types";
-import { bridgeCatalogs, catalogTitle, getBridge, hiddenCatalogs, makeRef, SETUP_FILTER } from "./bridge";
+import {
+  bridgeCatalogs,
+  catalogTitle,
+  getBridge,
+  hiddenCatalogs,
+  makeRef,
+  SETUP_FILTER,
+  SETUP_HELP_FILTER,
+} from "./bridge";
 
 const FALLBACK: Catalog[] = [
   { title: "VegaMovies", filter: "other|cnc_VegaMovies_other" },
@@ -21,9 +29,10 @@ export const catalog = async (params?: {
   const providerContext = params?.providerContext;
   if (!providerContext) return FALLBACK;
   // Every user runs their own bridge, so there is nothing to show before the
-  // manifest URL is saved; this entry is the only hint the home screen can give.
+  // manifest URL is saved; tapping this entry opens the CNCVerse page with the
+  // "Copy Addon Link" button.
   if (!(await getBridge(providerContext))) {
-    return [{ title: "Set bridge URL in settings", filter: SETUP_FILTER }];
+    return [{ title: "Get bridge addon link", filter: SETUP_HELP_FILTER }];
   }
   let list;
   try {

@@ -7,10 +7,12 @@ import {
   lookupTitlesEnabled,
   makeRef,
   mapLimit,
+  openSetupPage,
   parseRef,
   readTitles,
   rememberTitles,
   SETUP_FILTER,
+  SETUP_HELP_FILTER,
   SETUP_HINT,
 } from "./bridge";
 
@@ -175,6 +177,12 @@ export const getPosts = async function ({
   signal?: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
+  // No manifest saved yet: open the CNCVerse page (it has "Copy Addon Link")
+  // instead of failing, then the user pastes the link into settings.
+  if (filter === SETUP_HELP_FILTER) {
+    if (await openSetupPage(providerContext)) return [];
+    throw new Error(SETUP_HINT);
+  }
   if (filter === SETUP_FILTER) throw new Error(SETUP_HINT);
   const { type, id } = parseRef(filter);
   if (!id) return [];

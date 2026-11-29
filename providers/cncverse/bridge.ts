@@ -5,10 +5,34 @@ import { ProviderContext } from "../types";
  * server) and paste its addon URL. There is deliberately no shared default.
  */
 export const SETUP_FILTER = "other|__setup__";
+/** Tapping this entry opens the CNCVerse page so the user can copy their addon link. */
+export const SETUP_HELP_FILTER = "other|__setup_help__";
+
+export const HELP_URL = "https://cncverse.dpdns.org/";
 
 export const SETUP_HINT =
   "CNCVerse: set your bridge manifest URL in Provider Manager > CNCVerse > settings " +
   "(CNCVerse Bridge app > Server tab, the URL ends in /manifest.json) and make sure the bridge is running.";
+
+/**
+ * Shows the CNCVerse page, which has "Copy Addon Link" / "Install Addon", then
+ * the user pastes that link into the provider settings. Returns false on older
+ * builds without openWebView or when the dialog was cancelled.
+ */
+export async function openSetupPage(providerContext: ProviderContext): Promise<boolean> {
+  const openWebView = providerContext?.openWebView;
+  if (typeof openWebView !== "function") return false;
+  try {
+    await openWebView(HELP_URL, {
+      title: "Get your CNCVerse addon link",
+      description:
+        'Tap "Copy Addon Link" on this page, then paste it into Provider Manager > CNCVerse > Bridge manifest URL. Every user runs their own bridge.',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Accepts whatever the bridge app shows the user — a full addon URL such as
