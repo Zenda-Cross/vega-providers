@@ -29,10 +29,10 @@ export const catalog = async (params?: {
   const providerContext = params?.providerContext;
   if (!providerContext) return FALLBACK;
   // Every user runs their own bridge, so there is nothing to show before the
-  // manifest URL is saved; tapping this entry opens the CNCVerse page with the
-  // "Copy Addon Link" button.
+  // manifest URL is saved; tapping this entry opens the CNCVerse page, where
+  // its install button saves the addon link into this provider.
   if (!(await getBridge(providerContext))) {
-    return [{ title: "Get bridge addon link", filter: SETUP_HELP_FILTER }];
+    return [{ title: "Connect CNCVerse", filter: SETUP_HELP_FILTER }];
   }
   let list;
   try {

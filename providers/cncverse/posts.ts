@@ -1,6 +1,7 @@
 import { Post, ProviderContext } from "../types";
 import {
   bridgeCatalogs,
+  getBridge,
   getJson,
   hiddenCatalogs,
   isBlankTitle,
@@ -177,11 +178,23 @@ export const getPosts = async function ({
   signal?: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
-  // No manifest saved yet: open the CNCVerse page (it has "Copy Addon Link")
-  // instead of failing, then the user pastes the link into settings.
+  // No manifest saved yet: open the CNCVerse page, where its "Install Addon"
+  // button is rewritten to save the addon link here. Then show the bridge's
+  // first catalog so the tap lands on real content.
   if (filter === SETUP_HELP_FILTER) {
-    if (await openSetupPage(providerContext)) return [];
-    throw new Error(SETUP_HINT);
+    const saved = (await getBridge(providerContext)) || (await openSetupPage(providerContext));
+    if (!saved) throw new Error(SETUP_HINT);
+    try {
+      const list = await bridgeCatalogs(providerContext, signal);
+      const first = list[0];
+      if (first) {
+        const metas = await catalogMetas(providerContext, first.type, first.id, signal);
+        return toPosts(providerContext, metas.slice(0, PAGE), first.type, signal);
+      }
+    } catch {
+      // Fall through: the catalog list is available on the next visit.
+    }
+    return [];
   }
   if (filter === SETUP_FILTER) throw new Error(SETUP_HINT);
   const { type, id } = parseRef(filter);

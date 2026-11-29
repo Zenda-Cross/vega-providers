@@ -15,22 +15,140 @@ export const SETUP_HINT =
   "(CNCVerse Bridge app > Server tab, the URL ends in /manifest.json) and make sure the bridge is running.";
 
 /**
- * Shows the CNCVerse page, which has "Copy Addon Link" / "Install Addon", then
- * the user pastes that link into the provider settings. Returns false on older
- * builds without openWebView or when the dialog was cancelled.
+ * Runs inside the CNCVerse page. The site builds the profile manifest URL in
+ * `currentManifestUrl` and its install button points at the `stremio://` form;
+ * this rewrites that button to hand the https URL back to Vega instead, so the
+ * user never has to copy and paste it.
  */
-export async function openSetupPage(providerContext: ProviderContext): Promise<boolean> {
+const SETUP_SCRIPT = `(function () {
+  if (window.__vegaCncSetup) return;
+  window.__vegaCncSetup = true;
+
+  function send(url) {
+    if (!url || !window.ReactNativeWebView) return;
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        __waf: true,
+        data: JSON.stringify({ cncverseManifest: url })
+      }));
+    } catch (e) {}
+  }
+
+  function manifestUrl() {
+    var url = "";
+    try { url = window.currentManifestUrl || ""; } catch (e) {}
+    if (!url) {
+      var btn = document.getElementById("install-btn");
+      if (btn && btn.href) url = String(btn.href);
+    }
+    if (!url) {
+      var pid = "";
+      try { pid = window.pid || ""; } catch (e) {}
+      if (pid) url = location.protocol + "//" + location.host + "/u/" + encodeURIComponent(pid) + "/manifest.json";
+    }
+    url = String(url || "").replace(/^stremio:\\/\\//i, "https://");
+    if (!url || /\\s/.test(url) || url.indexOf("<") !== -1) return "";
+    if (!/\\/manifest\\.json$/i.test(url)) return "";
+    return url;
+  }
+
+  var sent = false;
+  function saveAndSend() {
+    var url = manifestUrl();
+    if (!url) return;
+    if (typeof window.markProfileUsed === "function") {
+      try { window.markProfileUsed(); } catch (e) {}
+    }
+    function go() {
+      if (sent) return;
+      sent = true;
+      send(url);
+    }
+    // The site's own button saves the Dev's Choice selection before handing the
+    // link out; do the same, but never wait forever on that request.
+    if (typeof window.withSavedSelection === "function") {
+      try { window.withSavedSelection(go); } catch (e) { go(); }
+      setTimeout(go, 4000);
+    } else {
+      go();
+    }
+  }
+
+  function patch() {
+    var btn = document.getElementById("install-btn");
+    if (btn) {
+      if (btn.getAttribute("data-vega-save") !== "1") {
+        btn.setAttribute("data-vega-save", "1");
+        btn.onclick = function (ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          saveAndSend();
+          return false;
+        };
+      }
+      var label = document.getElementById("install-btn-text");
+      if (label && label.textContent !== "Save to Vega") label.textContent = "Save to Vega";
+    }
+    // Profile cards on the hub use this helper; make them save too.
+    if (typeof window.installProfileStremio === "function" && !window.installProfileStremio.__vegaSave) {
+      window.installProfileStremio = function (profileId) {
+        if (typeof window.markProfileUsed === "function") {
+          try { window.markProfileUsed(profileId); } catch (e) {}
+        }
+        send(location.protocol + "//" + location.host + "/u/" + encodeURIComponent(profileId) + "/manifest.json");
+      };
+      window.installProfileStremio.__vegaSave = true;
+    }
+  }
+
+  patch();
+  setInterval(patch, 500);
+})(); true;`;
+
+/** Pulls the manifest URL out of whatever shape openWebView returns. */
+function readSetupUrl(result: any): string {
+  let payload: any = result?.data;
+  for (let depth = 0; depth < 5; depth++) {
+    if (typeof payload === "string") {
+      try {
+        payload = JSON.parse(payload);
+      } catch {
+        return "";
+      }
+    }
+    if (!payload || typeof payload !== "object") return "";
+    const candidate = payload.cncverseManifest;
+    if (typeof candidate === "string") {
+      const url = candidate.trim();
+      return /^https?:\/\/[^\s<>]+\/manifest\.json$/i.test(url) ? url : "";
+    }
+    payload = payload.data;
+  }
+  return "";
+}
+
+/**
+ * Opens the CNCVerse page and waits for the user to tap "Save to Vega" there.
+ * The manifest URL is stored in settings automatically; returns "" when the
+ * dialog was cancelled or the page could not be opened.
+ */
+export async function openSetupPage(providerContext: ProviderContext): Promise<string> {
   const openWebView = providerContext?.openWebView;
-  if (typeof openWebView !== "function") return false;
+  if (typeof openWebView !== "function") return "";
   try {
-    await openWebView(HELP_URL, {
-      title: "Get your CNCVerse addon link",
-      description:
-        'Tap "Copy Addon Link" on this page, then paste it into Provider Manager > CNCVerse > Bridge manifest URL. Every user runs their own bridge.',
+    const result = await openWebView(HELP_URL, {
+      title: "Save your CNCVerse addon to Vega",
+      description: 'Tap "Save to Vega" on this page. The addon link is saved for you - no copying or pasting.',
+      force: true,
+      injectedJavaScript: SETUP_SCRIPT,
     });
-    return true;
+    const url = readSetupUrl(result);
+    if (!url) return "";
+    await providerContext.kvStore?.set("cncverse_bridgeUrl", url);
+    return url;
   } catch {
-    return false;
+    // Cancelled or blocked: callers fall back to the settings hint.
+    return "";
   }
 }
 
