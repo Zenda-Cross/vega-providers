@@ -32,7 +32,7 @@ export const getSettingsSchema = async function ({
       type: "text",
       label: "Bridge manifest URL",
       description:
-        "Paste the addon URL shown in the CNCVerse Bridge app (it looks like http://192.168.1.5:8080/manifest.json) to use your own instance. A plain host works too. Leave empty to use the public server.",
+        "Required. Paste the addon URL shown in the CNCVerse Bridge app (Server tab), e.g. http://192.168.1.5:8080/manifest.json. Every user runs their own bridge; there is no shared server.",
       placeholder: "http://192.168.1.5:8080/manifest.json",
       defaultValue: "",
     },

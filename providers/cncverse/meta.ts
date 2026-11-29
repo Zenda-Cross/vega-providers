@@ -1,12 +1,14 @@
 import { Info, Link, ProviderContext } from "../types";
 import {
   findImdbId,
+  getBridge,
   getJson,
   isBlankTitle,
   makeRef,
   parseRef,
   readCast,
   readList,
+  SETUP_HINT,
   titleFor,
 } from "./bridge";
 
@@ -29,6 +31,7 @@ export const getMeta = async function ({
   providerContext: ProviderContext;
   signal?: AbortSignal;
 }): Promise<Info> {
+  if (!(await getBridge(providerContext))) throw new Error(SETUP_HINT);
   const { type, id } = parseRef(link);
   if (!id) throw new Error("CNCVerse: invalid title link");
   let meta: any = null;

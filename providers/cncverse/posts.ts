@@ -10,6 +10,8 @@ import {
   parseRef,
   readTitles,
   rememberTitles,
+  SETUP_FILTER,
+  SETUP_HINT,
 } from "./bridge";
 
 const PAGE = 40;
@@ -173,6 +175,7 @@ export const getPosts = async function ({
   signal?: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
+  if (filter === SETUP_FILTER) throw new Error(SETUP_HINT);
   const { type, id } = parseRef(filter);
   if (!id) return [];
   const metas = await catalogMetas(providerContext, type, id, signal);
@@ -197,10 +200,14 @@ export const getSearchPosts = async function ({
 }): Promise<Post[]> {
   const query = String(searchQuery || "").trim();
   if (!query || page > 1) return [];
+  let list;
+  try {
+    list = await bridgeCatalogs(providerContext, signal);
+  } catch {
+    return [];
+  }
   const hidden = new Set(await hiddenCatalogs(providerContext));
-  const catalogs = (await bridgeCatalogs(providerContext, signal)).filter(
-    item => !hidden.has(makeRef(item.type, item.id)),
-  );
+  const catalogs = list.filter(item => !hidden.has(makeRef(item.type, item.id)));
   const results = await mapLimit(catalogs, 6, async item => {
     try {
       const metas = await searchCatalog(providerContext, item.type, item.id, query, signal);

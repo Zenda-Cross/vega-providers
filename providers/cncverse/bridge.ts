@@ -1,7 +1,14 @@
 import { ProviderContext } from "../types";
 
-/** Default CNCVerse Bridge (Stremio addon) endpoint. */
-export const DEFAULT_BRIDGE = "https://cncverse.dpdns.org";
+/**
+ * The bridge is per-user: users run the CNCVerse Bridge app (or a self-hosted
+ * server) and paste its addon URL. There is deliberately no shared default.
+ */
+export const SETUP_FILTER = "other|__setup__";
+
+export const SETUP_HINT =
+  "CNCVerse: set your bridge manifest URL in Provider Manager > CNCVerse > settings " +
+  "(CNCVerse Bridge app > Server tab, the URL ends in /manifest.json) and make sure the bridge is running.";
 
 /**
  * Accepts whatever the bridge app shows the user — a full addon URL such as
@@ -24,7 +31,7 @@ export function normalizeBridge(value: unknown): string {
   return /^https?:\/\/[^/]+(\/.*)?$/i.test(base) ? base : "";
 }
 
-/** Reads the optional user override from provider settings. */
+/** The bridge base URL saved in settings, or "" until the user sets one. */
 export async function getBridge(providerContext: ProviderContext): Promise<string> {
   let custom: unknown = "";
   try {
@@ -32,7 +39,7 @@ export async function getBridge(providerContext: ProviderContext): Promise<strin
   } catch {
     custom = "";
   }
-  return normalizeBridge(custom) || DEFAULT_BRIDGE;
+  return normalizeBridge(custom);
 }
 
 /** Reads one saved setting, falling back when unset or unavailable. */
@@ -127,6 +134,7 @@ export async function getJson(
   timeout = 60000,
 ): Promise<any> {
   const base = await getBridge(providerContext);
+  if (!base) throw new Error(SETUP_HINT);
   try {
     const response = await providerContext.axios.get(base + path, {
       headers: { ...providerContext.commonHeaders, Accept: "application/json" },
@@ -380,20 +388,10 @@ export interface BridgeCatalog {
 const MANIFEST_KEY = "cncverse_manifest";
 const MANIFEST_TTL = 3 * 60 * 60 * 1000;
 
-const FALLBACK_CATALOGS: BridgeCatalog[] = [
-  { type: "other", id: "cnc_VegaMovies_other", name: "VegaMovies" },
-  { type: "other", id: "cnc_HDHub4U_other", name: "HDHub4U" },
-  { type: "other", id: "cnc_4KHDHUB_other", name: "4K HDHUB" },
-  { type: "other", id: "cnc_Movies4u_other", name: "Movies4u" },
-  { type: "other", id: "cnc_Netflix_other", name: "Netflix" },
-  { type: "other", id: "cnc_PrimeVideo_other", name: "Prime Video" },
-  { type: "other", id: "cnc_Hotstar_other", name: "Hotstar" },
-  { type: "other", id: "cnc_MovieBoxIN_other", name: "MovieBoxIN" },
-  { type: "tv", id: "cnc_JioTvPlus_tv", name: "Jio Tv +" },
-  { type: "tv", id: "cnc_ClownIPTV_tv", name: "Clown IPTV" },
-];
-
-/** Catalog list from the addon manifest, cached in kvStore. */
+/**
+ * Catalog list from the addon manifest, cached in kvStore. Throws when the
+ * manifest cannot be read, so callers can tell "bridge down" from "no catalogs".
+ */
 export async function bridgeCatalogs(
   providerContext: ProviderContext,
   signal?: AbortSignal,
@@ -405,23 +403,17 @@ export async function bridgeCatalogs(
   } catch {
     // fall through to the network
   }
+  const manifest = await getJson(providerContext, "/manifest.json", signal, timeout);
+  const list: BridgeCatalog[] = (Array.isArray(manifest?.catalogs) ? manifest.catalogs : [])
+    .filter((item: any) => item && typeof item.id === "string" && typeof item.type === "string")
+    .map((item: any) => ({ type: item.type, id: item.id, name: String(item.name || item.id) }));
+  if (!list.length) throw new Error("CNCVerse: the bridge answered but exposes no catalogs");
   try {
-    const manifest = await getJson(providerContext, "/manifest.json", signal, timeout);
-    const list: BridgeCatalog[] = (Array.isArray(manifest?.catalogs) ? manifest.catalogs : [])
-      .filter((item: any) => item && typeof item.id === "string" && typeof item.type === "string")
-      .map((item: any) => ({ type: item.type, id: item.id, name: String(item.name || item.id) }));
-    if (list.length) {
-      try {
-        await providerContext.kvStore?.set(MANIFEST_KEY, { t: Date.now(), list });
-      } catch {
-        // cache is optional
-      }
-      return list;
-    }
+    await providerContext.kvStore?.set(MANIFEST_KEY, { t: Date.now(), list });
   } catch {
-    // use fallback below
+    // cache is optional
   }
-  return FALLBACK_CATALOGS;
+  return list;
 }
 
 /** "VegaMovies (other)" -> "VegaMovies". */

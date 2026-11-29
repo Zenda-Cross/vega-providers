@@ -1,5 +1,5 @@
 import { Catalog, ProviderContext } from "../types";
-import { bridgeCatalogs, catalogTitle, hiddenCatalogs, makeRef } from "./bridge";
+import { bridgeCatalogs, catalogTitle, getBridge, hiddenCatalogs, makeRef, SETUP_FILTER } from "./bridge";
 
 const FALLBACK: Catalog[] = [
   { title: "VegaMovies", filter: "other|cnc_VegaMovies_other" },
@@ -20,7 +20,18 @@ export const catalog = async (params?: {
 }): Promise<Catalog[]> => {
   const providerContext = params?.providerContext;
   if (!providerContext) return FALLBACK;
-  const list = await bridgeCatalogs(providerContext, params?.signal);
+  // Every user runs their own bridge, so there is nothing to show before the
+  // manifest URL is saved; this entry is the only hint the home screen can give.
+  if (!(await getBridge(providerContext))) {
+    return [{ title: "Set bridge URL in settings", filter: SETUP_FILTER }];
+  }
+  let list;
+  try {
+    list = await bridgeCatalogs(providerContext, params?.signal);
+  } catch {
+    // A saved but unreachable bridge must not look like a working catalog list.
+    return [{ title: "Bridge unavailable - check settings", filter: SETUP_FILTER }];
+  }
   const hidden = new Set(await hiddenCatalogs(providerContext));
   const seen = new Set<string>();
   const out: Catalog[] = [];
@@ -32,7 +43,7 @@ export const catalog = async (params?: {
     seen.add(filter);
     out.push({ title, filter });
   }
-  return out.length ? out : FALLBACK;
+  return out.length ? out : [{ title: "No catalogs enabled - check settings", filter: SETUP_FILTER }];
 };
 
 export const genres: Catalog[] = [];
