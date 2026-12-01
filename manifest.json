@@ -1,5 +1,14 @@
 [
   {
+    "display_name": "MissAV",
+    "value": "missav",
+    "version": "1.1",
+    "icon": "https://missav.live/img/favicon.png",
+    "type": "global",
+    "disabled": false,
+    "adult": true
+  },
+  {
     "display_name": "VMovies",
     "value": "vega",
     "version": "2.52",
@@ -191,7 +200,7 @@
   {
     "display_name": "Zeefliz",
     "value": "zeefliz",
-    "version": "1.40",
+    "version": "1.41",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/zeefliz.jpg",
     "type": "global",
     "disabled": false,
