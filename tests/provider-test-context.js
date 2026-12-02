@@ -215,7 +215,7 @@ async function openWebView(url, options = {}) {
           const cookies = await context.cookies();
           const target = cookies.find((c) => c.name === options.waitForCookie);
           if (target && target.value) {
-            finalize();
+            finalize(await page.content().catch(() => ""));
             break;
           }
         } catch {}

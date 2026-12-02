@@ -2,7 +2,7 @@
   {
     "display_name": "MissAV",
     "value": "missav",
-    "version": "1.1",
+    "version": "1.2",
     "icon": "https://missav.live/img/favicon.png",
     "type": "global",
     "disabled": false,
