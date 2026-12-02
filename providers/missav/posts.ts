@@ -51,11 +51,13 @@ async function fetchPosts(
     }
 
     const preview = card.find("video.preview").attr("data-src");
+    const isUncensored = /uncensored/i.test(`${link} ${title} ${card.text()}`);
     posts.set(link, {
       title,
       link,
       image,
       aspectRatio: 16 / 9,
+      ...(isUncensored ? { tag: "Uncensored" } : {}),
       ...(preview?.startsWith("https://")
         ? { preview: { url: preview, type: "video" } }
         : {}),

@@ -20,6 +20,9 @@ export async function getMeta({
 
     const title =
       meta("og:title") || $("h1").first().text().trim() || "MissAV";
+    const isUncensored =
+      /uncensored/i.test(`${link} ${title}`) ||
+      $("a[href*='uncensored']").length > 0;
 
     return {
       title,
@@ -27,6 +30,7 @@ export async function getMeta({
       synopsis: meta("og:description"),
       imdbId: "",
       type: "movie",
+      ...(isUncensored ? { tags: ["Uncensored"] } : {}),
       webUrl: link,
       linkList: [
         {
