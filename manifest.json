@@ -605,5 +605,23 @@
     "type": "global",
     "disabled": false,
     "adult": true
+  },
+  {
+    "display_name": "xHamster",
+    "value": "xhamster",
+    "version": "1.0",
+    "icon": "https://xhamster.com/favicon.ico",
+    "type": "global",
+    "disabled": false,
+    "adult": true
+  },
+  {
+    "display_name": "Pornhub",
+    "value": "pornhub",
+    "version": "1.0",
+    "icon": "https://www.pornhub.org/favicon.ico",
+    "type": "global",
+    "disabled": false,
+    "adult": true
   }
 ]
