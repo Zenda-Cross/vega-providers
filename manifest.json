@@ -1,14 +1,5 @@
 [
   {
-    "display_name": "MissAV",
-    "value": "missav",
-    "version": "1.2",
-    "icon": "https://missav.live/img/favicon.png",
-    "type": "global",
-    "disabled": false,
-    "adult": true
-  },
-  {
     "display_name": "VMovies",
     "value": "vega",
     "version": "2.52",
@@ -605,5 +596,14 @@
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kartoons.png",
     "type": "anime",
     "disabled": false
+  },
+  {
+    "display_name": "MissAV",
+    "value": "missav",
+    "version": "1.2",
+    "icon": "https://missav.live/img/favicon.png",
+    "type": "global",
+    "disabled": false,
+    "adult": true
   }
 ]
