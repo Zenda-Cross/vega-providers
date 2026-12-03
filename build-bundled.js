@@ -19,7 +19,16 @@ const providerDirs = fs
   .map((dirent) => dirent.name);
 
 // Validate all stamps before clearing dist; never publish files with guessed versions.
-const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"), "utf8"));
+const loadManifest = (fileName) => {
+  const filePath = path.join(__dirname, fileName);
+  return fs.existsSync(filePath)
+    ? JSON.parse(fs.readFileSync(filePath, "utf8"))
+    : [];
+};
+const manifest = [
+  ...loadManifest("manifest.json"),
+  ...loadManifest("manifest-nsfw.json"),
+];
 const providerHeaders = new Map(providerDirs.map(name => [
   name, createProviderHeader(manifest.find(entry => entry.value === name)),
 ]));
