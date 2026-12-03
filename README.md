@@ -4,7 +4,7 @@ My personal providers for the Vega app
   <img width="341" height="56" alt="Click to Add Provider" src="https://github.com/user-attachments/assets/803654a2-12e4-4331-a835-cd4846e7a6ba" />
 </a>
 
-<a href="intent:#Intent;action=vega.intent.action.ADD_SOURCE;S.url=https%3A%2F%2Fraw.githubusercontent.com%2FZenda-Cross%2Fvega-providers%2Frefs%2Fheads%2Fmain%2Fmanifest-nsfw.json;end">
+<a href="https://vega.8man.in/add-source?url=https%3A%2F%2Fcdn.jsdelivr.net%2Fgh%2FZenda-Cross%2Fvega-providers%40main%2Fmanifest-nsfw.json&name=Zenda-Cross%20(NSFW)">
   <img alt="Click to add NSFW Providers" src="https://svgbutton.com/v1/button.svg?text=Click+to+add+NSFW+Providers&bg=%23436fc7&icon=none" />
 </a>
 
