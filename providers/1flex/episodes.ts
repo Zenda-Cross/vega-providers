@@ -2,11 +2,23 @@ import { EpisodeLink, ProviderContext } from "../types";
 
 const DB_BASE = "https://db.1flex.org";
 
-function parseEpisodeUrl(url: string): { id: string; season: number } {
+function parseEpisodeUrl(url: string): {
+  id: string;
+  season: number;
+  title?: string;
+  year?: string;
+  imdbId?: string;
+} {
   try {
     if (url.startsWith("{")) {
       const parsed = JSON.parse(url);
-      return { id: String(parsed.id), season: Number(parsed.season) || 1 };
+      return {
+        id: String(parsed.id),
+        season: Number(parsed.season) || 1,
+        title: parsed.title,
+        year: parsed.year,
+        imdbId: parsed.imdbId,
+      };
     }
     const u = new URL(url);
     const id = u.searchParams.get("id") || "";
@@ -30,7 +42,7 @@ export const getEpisodes = async function ({
   providerContext: ProviderContext;
 }): Promise<EpisodeLink[]> {
   const { axios } = providerContext;
-  const { id, season } = parseEpisodeUrl(url);
+  const { id, season, title, year, imdbId } = parseEpisodeUrl(url);
 
   const endpoint = `${DB_BASE}/tv/${id}/season/${season}`;
   const response = await axios.get(endpoint, {
@@ -45,11 +57,15 @@ export const getEpisodes = async function ({
   return episodes.map((ep) => ({
     title: `Episode ${ep.episode_number}: ${ep.name || ""}`.trim(),
     link: JSON.stringify({
-      id,
-      season,
-      episode: ep.episode_number,
+      id: String(id),
+      season: Number(season),
+      episode: Number(ep.episode_number),
       type: "tv",
+      ...(title ? { title } : {}),
+      ...(year ? { year } : {}),
+      ...(imdbId ? { imdbId } : {}),
     }),
+    id: String(ep.id || `${id}-${season}-${ep.episode_number}`),
     description: ep.overview || undefined,
     image: ep.still_path
       ? `https://image.tmdb.org/t/p/w500${ep.still_path}`

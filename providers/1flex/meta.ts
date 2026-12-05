@@ -58,13 +58,18 @@ export const getMeta = async function ({
     ? Number(data.vote_average).toFixed(1)
     : undefined;
 
+  const imdbId = isMovie
+    ? data.imdb_id || ""
+    : data.external_ids?.imdb_id || "";
+  const year = (isMovie ? data.release_date : data.first_air_date || "").slice(0, 4);
+
   if (isMovie) {
     return {
       title,
       synopsis: data.overview || "",
       image,
       poster: image,
-      imdbId: data.imdb_id || "",
+      imdbId,
       type: "movie",
       rating,
       linkList: [
@@ -74,7 +79,7 @@ export const getMeta = async function ({
           directLinks: [
             {
               title: data.title || "Play Movie",
-              link: JSON.stringify({ id, type: "movie" }),
+              link: JSON.stringify({ id, type: "movie", title, year, imdbId }),
               type: "movie",
             },
           ],
@@ -89,7 +94,7 @@ export const getMeta = async function ({
     synopsis: data.overview || "",
     image,
     poster: image,
-    imdbId: data.external_ids?.imdb_id || "",
+    imdbId,
     type: "series",
     rating,
     linkList: seasons
@@ -100,6 +105,9 @@ export const getMeta = async function ({
           id,
           season: s.season_number,
           type: "tv",
+          title,
+          year,
+          imdbId,
         }),
       })),
   };
