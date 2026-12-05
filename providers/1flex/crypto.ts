@@ -966,10 +966,10 @@ export async function extractVidukiStreams({
   const commonHeaders = {
     Referer: "https://www.viduki.net/",
     Origin: "https://www.viduki.net",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   };
 
-  const srvList = ["Jill", "Ada", "Ethan", "Claire", "Rose", "Grace", "Sherry", "Chris", "Wesker"];
+  const srvList = ["Ada", "Rose", "Grace", "Sherry", "Wesker", "Claire", "Chris", "Jill", "Ethan"];
 
   async function attemptExtraction(forceRefresh: boolean): Promise<{
     streams: Array<{ server: string; url: string; type: "m3u8" | "mp4"; quality: string; headers?: any }>;
@@ -1044,7 +1044,7 @@ export async function extractVidukiStreams({
             headers: {
               Referer: "https://www.viduki.net/",
               Origin: "https://www.viduki.net",
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             },
           });
         }
