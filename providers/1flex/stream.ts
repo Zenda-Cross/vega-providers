@@ -1,8 +1,5 @@
 import { Stream, ProviderContext, TextTracks } from "../types";
 import { decryptStreamPayload, extractVidukiStreams } from "./crypto";
-import { extractCinejoyStreams } from "../extractors/cinejoy";
-import { extractMovyStreams } from "../extractors/movy";
-import { extractVidstuckStreams } from "../extractors/vidstuck";
 
 const CORE_BASE = "https://core.vidzee.wtf";
 const DB_BASE = "https://db.1flex.org";
@@ -95,7 +92,6 @@ export const getStream = async function ({
   const isMovie = parsed.type === "movie";
   const season = parsed.season || 1;
   const episode = parsed.episode || 1;
-  const effectiveType = parsed.type || "movie";
 
   if (!tmdbId) return [];
 
@@ -171,35 +167,6 @@ export const getStream = async function ({
   }
 
   // Fallback Path: Only reached if Viduki has no streams for this title
-  let title = parsed.title || "";
-  let year = parsed.year || "";
-  let imdbId = parsed.imdbId || "";
-  let releaseDate = "";
-
-  const metaPromise = (async () => {
-    if (tmdbId && (!title || !year || !imdbId)) {
-      try {
-        const metaUrl = `${DB_BASE}/${isMovie ? "movie" : "tv"}/${tmdbId}?append_to_response=external_ids`;
-        const res = await axios.get(metaUrl, {
-          signal,
-          timeout: 2000,
-          headers: {
-            ...providerContext.commonHeaders,
-            Referer: "https://www.1flex.org/",
-            Origin: "https://www.1flex.org",
-          },
-        });
-        const d = res.data;
-        if (d) {
-          if (!title) title = d.title || d.name || "";
-          if (!year) year = (d.release_date || d.first_air_date || "").slice(0, 4);
-          if (!imdbId) imdbId = d.imdb_id || d.external_ids?.imdb_id || "";
-          if (!releaseDate) releaseDate = d.release_date || d.first_air_date || "";
-        }
-      } catch {}
-    }
-  })();
-
   const vidzeeServers = [
     { id: "dcloud", name: "1Flex - FastCloud (1080p)" },
     { id: "tik", name: "1Flex - TikCloud (Backup)" },
@@ -246,57 +213,7 @@ export const getStream = async function ({
     vidzeeServers.map((s) => fetchVidzeeServerStream(s))
   ).then((res) => res.filter((s): s is Stream => s !== null));
 
-  const fallbackScrapersPromise = (async (): Promise<Stream[]> => {
-    const cjPromise = extractCinejoyStreams({
-      tmdbId,
-      season: Number(season),
-      episode: Number(episode),
-      type: effectiveType,
-      providerContext,
-      signal,
-    }).catch(() => [] as Stream[]);
-
-    await metaPromise.catch(() => {});
-
-    const mvPromise = extractMovyStreams({
-      tmdbId,
-      imdbId,
-      title,
-      year,
-      season: Number(season),
-      episode: Number(episode),
-      type: effectiveType,
-      providerContext,
-      signal,
-    }).catch(() => [] as Stream[]);
-
-    const vsPromise = extractVidstuckStreams({
-      tmdbId,
-      imdbId,
-      title,
-      year,
-      date: releaseDate,
-      season: Number(season),
-      episode: Number(episode),
-      type: effectiveType,
-      providerContext,
-      signal,
-    }).catch(() => [] as Stream[]);
-
-    const [cj, mv, vs] = await Promise.all([cjPromise, mvPromise, vsPromise]);
-    return [...(cj || []), ...(mv || []), ...(vs || [])];
-  })();
-
-  const [subtitles, vidzeeStreams, fallbackStreams] = await Promise.all([
-    subsPromise,
-    vidzeePromise,
-    Promise.race([
-      fallbackScrapersPromise,
-      new Promise<Stream[]>((resolve) => setTimeout(() => resolve([]), 7000)),
-    ]),
-  ]);
-
-  const allFallbackStreams: Stream[] = [...vidzeeStreams, ...fallbackStreams];
+  const [subtitles, allFallbackStreams] = await Promise.all([subsPromise, vidzeePromise]);
 
   return allFallbackStreams.map((s) => ({
     ...s,
