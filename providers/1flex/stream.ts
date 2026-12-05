@@ -2,7 +2,7 @@ import { Stream, ProviderContext, TextTracks } from "../types";
 import { decryptStreamPayload, extractVidukiStreams } from "./crypto";
 
 const CORE_BASE = "https://core.vidzee.wtf";
-const DB_BASE = "https://db.1flex.org";
+const DB_BASE = "https://db.1flow.st";
 
 interface StreamRequestParams {
   id: string;

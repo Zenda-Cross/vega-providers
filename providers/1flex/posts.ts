@@ -1,6 +1,6 @@
 import { Post, ProviderContext } from "../types";
 
-const DB_BASE = "https://db.1flex.org";
+const DB_BASE = "https://db.1flow.st";
 
 export const getPosts = async function ({
   filter,
@@ -27,8 +27,8 @@ export const getPosts = async function ({
     signal,
     headers: {
       ...providerContext.commonHeaders,
-      Referer: "https://www.1flex.org/",
-      Origin: "https://www.1flex.org",
+      Referer: "https://www.1flow.st/",
+      Origin: "https://www.1flow.st",
     },
   });
 
@@ -51,7 +51,7 @@ export const getPosts = async function ({
 
       return {
         title,
-        link: `https://www.1flex.org/play?id=${item.id}&type=${mediaType}`,
+        link: `https://www.1flow.st/play?id=${item.id}&type=${mediaType}`,
         image,
         tag: mediaType.toUpperCase(),
         cornerTag: item.vote_average
@@ -83,8 +83,8 @@ export const getSearchPosts = async function ({
     signal,
     headers: {
       ...providerContext.commonHeaders,
-      Referer: "https://www.1flex.org/",
-      Origin: "https://www.1flex.org",
+      Referer: "https://www.1flow.st/",
+      Origin: "https://www.1flow.st",
     },
   });
 
@@ -106,7 +106,7 @@ export const getSearchPosts = async function ({
 
       return {
         title,
-        link: `https://www.1flex.org/play?id=${item.id}&type=${mediaType}`,
+        link: `https://www.1flow.st/play?id=${item.id}&type=${mediaType}`,
         image,
         tag: mediaType.toUpperCase(),
         cornerTag: item.vote_average

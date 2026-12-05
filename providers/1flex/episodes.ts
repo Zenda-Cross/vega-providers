@@ -1,6 +1,6 @@
 import { EpisodeLink, ProviderContext } from "../types";
 
-const DB_BASE = "https://db.1flex.org";
+const DB_BASE = "https://db.1flow.st";
 
 function parseEpisodeUrl(url: string): {
   id: string;
@@ -48,8 +48,8 @@ export const getEpisodes = async function ({
   const response = await axios.get(endpoint, {
     headers: {
       ...providerContext.commonHeaders,
-      Referer: "https://www.1flex.org/",
-      Origin: "https://www.1flex.org",
+      Referer: "https://www.1flow.st/",
+      Origin: "https://www.1flow.st",
     },
   });
 
