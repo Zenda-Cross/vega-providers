@@ -1,4 +1,5 @@
 // Vidzee & Viduki WASM Cryptography and Stream Decryptors
+import { createMakimaJsExports } from "./makimaJs";
 
 // --- VIDZEE DECRYPTOR ---
 async function f(w: any, g: any = {}) {
@@ -476,7 +477,7 @@ async function instantiateMakimaWasm(
   rawExports: any
 ): Promise<{ instance: any; exports: ResolvedMakimaExports } | null> {
   if (typeof WebAssembly === "undefined" || typeof WebAssembly.instantiate !== "function") {
-    return null;
+    return instantiateMakimaJs();
   }
   try {
     const bytes = base64ToUint8Array(b64Str);
@@ -490,6 +491,19 @@ async function instantiateMakimaWasm(
     const exports = resolveMakimaExports(instance.exports, rawExports);
     if (!exports) return null;
     return { instance: instance.exports, exports };
+  } catch {
+    return null;
+  }
+}
+
+// QuickJS (Vega Desktop/Web/TV) has no WebAssembly. Run the embedded Makima
+// module compiled to plain JS instead; rotated remote WASM needs WebAssembly.
+function instantiateMakimaJs(): { instance: any; exports: ResolvedMakimaExports } | null {
+  try {
+    const instance = createMakimaJsExports();
+    const exports = resolveMakimaExports(instance, EMBEDDED_EXPORTS_RAW);
+    if (!exports) return null;
+    return { instance, exports };
   } catch {
     return null;
   }
@@ -533,7 +547,13 @@ export async function getVidukiWasm(
   forceRefresh: boolean = false
 ): Promise<{ instance: any; exports: ResolvedMakimaExports } | null> {
   if (typeof WebAssembly === "undefined" || typeof WebAssembly.instantiate !== "function") {
-    return null;
+    if (!activeWasmInstance || !activeExports) {
+      const inst = instantiateMakimaJs();
+      if (!inst) return null;
+      activeWasmInstance = inst.instance;
+      activeExports = inst.exports;
+    }
+    return { instance: activeWasmInstance, exports: activeExports };
   }
 
   const now = Date.now();
@@ -942,9 +962,6 @@ export async function extractVidukiStreams({
   kvStore?: any;
   signal?: AbortSignal;
 }): Promise<Array<{ server: string; url: string; type: "m3u8" | "mp4"; quality: string; headers?: any }>> {
-  if (typeof WebAssembly === "undefined" || typeof WebAssembly.instantiate !== "function") {
-    return [];
-  }
 
   const commonHeaders = {
     Referer: "https://www.viduki.net/",
