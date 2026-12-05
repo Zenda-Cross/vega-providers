@@ -1,0 +1,302 @@
+import { Stream, TextTracks } from "../types";
+
+const WE_API = "https://api.wecollege.net";
+const VIDY_API_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:154.0) Gecko/20100101 Firefox/154.0",
+  Accept: "*/*",
+  "Accept-Language": "en-US,en;q=0.9",
+  "Sec-GPC": "1",
+  "Sec-Fetch-Dest": "empty",
+  "Sec-Fetch-Mode": "cors",
+  "Sec-Fetch-Site": "cross-site",
+  Priority: "u=0",
+  Referer: "https://www.vidy.st/",
+  Origin: "https://www.vidy.st",
+};
+
+const VIDY_PLAY_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:154.0) Gecko/20100101 Firefox/154.0",
+  Referer: "https://vidy.st/",
+  Origin: "https://vidy.st",
+};
+
+const K_TABLE = [
+  1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993,
+  2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987,
+  1925078388, 2162078206, 2614888103, 3248222580,
+];
+const MAGIC_PREFIX = [109, 118, 109, 49]; // "mvm1"
+
+const isEvenTri = (e: number) => (e * (e + 1) & 1) === 0;
+const isOddTri = (e: number) => (e * (e + 1) & 1) === 1;
+
+function mix32(e: number): number {
+  e >>>= 0;
+  e ^= e >>> 16;
+  e = Math.imul(e, 2246822507) >>> 0;
+  e ^= e >>> 13;
+  e = Math.imul(e, 3266489909) >>> 0;
+  return (e ^= e >>> 16) >>> 0;
+}
+
+function rotl32(e: number, t: number): number {
+  e >>>= 0;
+  t &= 31;
+  return t === 0 ? e >>> 0 : ((e << t) | (e >>> (32 - t))) >>> 0;
+}
+
+function base64UrlToBytes(payload: string): Uint8Array {
+  const b64 = payload
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(4 * Math.ceil(payload.length / 4), "=");
+  if (typeof atob === "function") {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  return new Uint8Array(Buffer.from(b64, "base64"));
+}
+
+function decryptVidyPayload(payload: string, seed: string, mediaId: number): any {
+  const buf = base64UrlToBytes(payload);
+  let S: number[];
+  let acc: number;
+
+  if (isOddTri(seed.length)) {
+    S = Array(256);
+    for (let i = 0; i < 256; i++) S[i] = i;
+    let a = 0;
+    for (let i = 0; i < 256; i++) {
+      a = (a + S[i] + seed.charCodeAt(i % seed.length)) & 255;
+      const tmp = S[i];
+      S[i] = S[a];
+      S[a] = tmp;
+    }
+    let h = 1732584193;
+    for (let i = 0; i < seed.length; i++) {
+      h = rotl32((h ^ Math.imul(seed.charCodeAt(i), K_TABLE[i & 15])) >>> 0, 5);
+    }
+    acc = mix32(h);
+  } else {
+    S = Array(61);
+    let h = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+      h = Math.imul(h ^ seed.charCodeAt(i), 16777619) >>> 0;
+    }
+    let x = mix32(mix32(h) ^ mix32((mediaId >>> 0) ^ 2654435769)) >>> 0;
+    for (let i = 0; i < 8; i++) {
+      if (isEvenTri(i)) {
+        const k = x % 61;
+        x = rotl32((x + 2654435769) >>> 0, 7 + (i & 7));
+        S[k] = (x ^ mix32(x)) >>> 0;
+        x = mix32((x + k) >>> 0);
+      } else {
+        S[i] = K_TABLE[i & 15];
+      }
+    }
+    acc = mix32(2779096485 ^ x) >>> 0;
+  }
+
+  const key = new Uint8Array(buf.length);
+  for (let i = 0, n = 0; i < buf.length; ) {
+    const d = acc % 61;
+    const r = 0 - Number(d in S);
+    const iv = S[d] >>> 0;
+    const rhs = (iv ^ (Math.imul(2654435769, n + 1) >>> 0)) >>> 0;
+    const w = ((acc ^ rhs) >>> 0) | ((acc & rhs & r) >>> 0);
+    acc = mix32(
+      (((rotl32((w + acc) >>> 0, d & 31) ^
+        rotl32(acc, Math.imul(d, 7) & 31)) >>>
+        0) +
+        2654435769) >>>
+        0
+    );
+    S[d] = acc >>> 0;
+    n++;
+    key[i++] = acc & 255;
+    if (i < buf.length) key[i++] = (acc >>> 8) & 255;
+    if (i < buf.length) key[i++] = (acc >>> 16) & 255;
+    if (i < buf.length) key[i++] = (acc >>> 24) & 255;
+  }
+
+  for (let i = 0; i < buf.length; i++) buf[i] ^= key[i];
+  for (let i = 0; i < MAGIC_PREFIX.length; i++) {
+    if (buf[i] !== MAGIC_PREFIX[i]) {
+      throw new Error("Vidy decrypt failed: bad seed");
+    }
+  }
+
+  const jsonStr =
+    typeof TextDecoder !== "undefined"
+      ? new TextDecoder("utf-8").decode(buf.subarray(MAGIC_PREFIX.length))
+      : Buffer.from(buf.subarray(MAGIC_PREFIX.length)).toString("utf8");
+  return JSON.parse(jsonStr);
+}
+
+function parseQuality(label?: string): "360" | "480" | "720" | "1080" | "2160" {
+  const match = String(label || "").match(/(2160|1080|720|480|360)/);
+  if (match) return match[1] as "360" | "480" | "720" | "1080" | "2160";
+  return "1080";
+}
+
+const VIDY_CITIES = [
+  "miami",
+  "boise",
+  "seattle",
+  "atlanta",
+  "phoenix",
+  "chicago",
+  "oakland",
+  "reno",
+  "vegas",
+  "delhi",
+];
+
+function cap(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export async function extractVidyStreams({
+  tmdbId,
+  season,
+  episode,
+  isMovie,
+  title,
+  year,
+  imdbId,
+  dbBase,
+  axios,
+  signal,
+}: {
+  tmdbId: string;
+  season?: number;
+  episode?: number;
+  isMovie: boolean;
+  title?: string;
+  year?: string;
+  imdbId?: string;
+  dbBase: string;
+  axios: any;
+  signal?: AbortSignal;
+}): Promise<{ streams: Stream[]; subtitles: TextTracks }> {
+  const mediaIdNum = Number(tmdbId);
+  if (!Number.isFinite(mediaIdNum)) return { streams: [], subtitles: [] };
+
+  try {
+    const metaPromise =
+      title && year && imdbId
+        ? Promise.resolve({ title, year, imdbId })
+        : axios
+            .get(
+              `${dbBase}/${isMovie ? "movie" : "tv"}/${tmdbId}?append_to_response=external_ids`,
+              {
+                signal,
+                timeout: 2500,
+                headers: {
+                  Referer: "https://www.1flow.st/",
+                  Origin: "https://www.1flow.st",
+                },
+              }
+            )
+            .then((res: any) => {
+              const d = res.data || {};
+              const date = d.release_date || d.first_air_date || "";
+              return {
+                title: title || d.title || d.name || d.original_title || "",
+                year: year || (date ? String(date).slice(0, 4) : ""),
+                imdbId: imdbId || d.imdb_id || d.external_ids?.imdb_id || "",
+              };
+            })
+            .catch(() => ({
+              title: title || "",
+              year: year || "",
+              imdbId: imdbId || "",
+            }));
+
+    const seedPromise = axios
+      .get(`${WE_API}/seed?mediaId=${tmdbId}`, {
+        signal,
+        timeout: 3000,
+        headers: VIDY_API_HEADERS,
+      })
+      .then((res: any) => res.data?.seed as string | undefined)
+      .catch(() => undefined);
+
+    const [meta, seed] = await Promise.all([metaPromise, seedPromise]);
+    if (!seed) return { streams: [], subtitles: [] };
+
+    const params = {
+      title: encodeURIComponent(meta.title || ""),
+      mediaType: isMovie ? "movie" : "tv",
+      year: meta.year || "",
+      episodeId: Number(episode || 1),
+      seasonId: Number(season || 1),
+      tmdbId: mediaIdNum,
+      imdbId: meta.imdbId || "",
+      seed,
+    };
+
+    const cityResults = await Promise.all(
+      VIDY_CITIES.map(async (city) => {
+        try {
+          const res = await axios.get(`${WE_API}/${city}/sources`, {
+            params,
+            headers: VIDY_API_HEADERS,
+            signal,
+            timeout: 3500,
+            validateStatus: () => true,
+          });
+          if (res.status !== 200 || typeof res.data !== "string") return null;
+          const decoded = decryptVidyPayload(res.data, seed, mediaIdNum);
+          return { city, decoded };
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    const streams: Stream[] = [];
+    const subtitles: TextTracks = [];
+    const seenUrls = new Set<string>();
+
+    for (const item of cityResults) {
+      if (!item?.decoded) continue;
+      const sources = Array.isArray(item.decoded.sources)
+        ? item.decoded.sources
+        : [];
+      for (const src of sources) {
+        if (!src?.url || seenUrls.has(src.url)) continue;
+        seenUrls.add(src.url);
+        const qLabel = src.quality ? ` (${src.quality})` : "";
+        const isMp4 = src.url.includes(".mp4") || src.url.includes(".mkv");
+        streams.push({
+          server: `1Flex - ${cap(item.city)}${qLabel}`,
+          link: src.url,
+          type: isMp4 ? "mp4" : "m3u8",
+          quality: parseQuality(src.quality),
+          headers: VIDY_PLAY_HEADERS,
+        });
+      }
+
+      if (Array.isArray(item.decoded.subtitles) && subtitles.length === 0) {
+        for (const sub of item.decoded.subtitles) {
+          if (!sub?.url && !sub?.file) continue;
+          subtitles.push({
+            title: sub.lang || sub.label || "Unknown",
+            language: sub.lang || sub.label || "en",
+            type: "text/vtt",
+            uri: sub.url || sub.file,
+          });
+        }
+      }
+    }
+
+    return { streams, subtitles };
+  } catch {
+    return { streams: [], subtitles: [] };
+  }
+}

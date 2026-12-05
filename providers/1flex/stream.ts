@@ -1,5 +1,6 @@
 import { Stream, ProviderContext, TextTracks } from "../types";
 import { decryptStreamPayload, extractVidukiStreams } from "./crypto";
+import { extractVidyStreams } from "./vidy";
 
 const CORE_BASE = "https://core.vidzee.wtf";
 const DB_BASE = "https://db.1flow.st";
@@ -123,7 +124,43 @@ export const getStream = async function ({
     })
     .catch(() => [] as TextTracks);
 
-  // 2. Native Viduki streams (Fastest, direct CDN player backend, self-healing WASM + kvStore cache)
+  // 2. Primary: Vidy.st city servers (1flow.st Main 1)
+  const vidyResult = await extractVidyStreams({
+    tmdbId,
+    season: Number(season),
+    episode: Number(episode),
+    isMovie,
+    title: parsed.title,
+    year: parsed.year,
+    imdbId: parsed.imdbId,
+    dbBase: DB_BASE,
+    axios,
+    signal,
+  }).catch(() => ({ streams: [] as Stream[], subtitles: [] as TextTracks }));
+
+  if (vidyResult.streams.length > 0) {
+    const subtitles =
+      vidyResult.subtitles.length > 0
+        ? vidyResult.subtitles
+        : await Promise.race([
+            subsPromise,
+            new Promise<TextTracks>((resolve) =>
+              setTimeout(() => resolve([] as TextTracks), 600)
+            ),
+          ]).catch(() => [] as TextTracks);
+
+    return vidyResult.streams.map((s) => ({
+      ...s,
+      subtitles:
+        s.subtitles && s.subtitles.length > 0
+          ? s.subtitles
+          : subtitles.length > 0
+          ? subtitles
+          : undefined,
+    }));
+  }
+
+  // 3. Fallback: Native Viduki streams (1flow.st Main 2)
   const vidukiPromise = extractVidukiStreams({
     tmdbId,
     season: Number(season),
