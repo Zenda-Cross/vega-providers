@@ -262,6 +262,7 @@ export async function extractVidyStreams({
     const streams: Stream[] = [];
     const subtitles: TextTracks = [];
     const seenUrls = new Set<string>();
+    const seenSubUris = new Set<string>();
 
     for (const item of cityResults) {
       if (!item?.decoded) continue;
@@ -282,14 +283,19 @@ export async function extractVidyStreams({
         });
       }
 
-      if (Array.isArray(item.decoded.subtitles) && subtitles.length === 0) {
+      if (Array.isArray(item.decoded.subtitles)) {
         for (const sub of item.decoded.subtitles) {
-          if (!sub?.url && !sub?.file) continue;
+          const uri = sub?.url || sub?.file;
+          if (!uri || seenSubUris.has(uri) || uri.includes("api.playhq.net/sub")) {
+            continue;
+          }
+          seenSubUris.add(uri);
+          const isSrt = /\.srt(\?|$)/i.test(uri);
           subtitles.push({
             title: sub.lang || sub.label || "Unknown",
             language: sub.lang || sub.label || "en",
-            type: "text/vtt",
-            uri: sub.url || sub.file,
+            type: isSrt ? "application/x-subrip" : "text/vtt",
+            uri,
           });
         }
       }
