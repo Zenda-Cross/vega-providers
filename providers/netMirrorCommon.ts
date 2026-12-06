@@ -28,10 +28,12 @@ export const getNetMirrorBaseUrl = async (
   return "https://net52.cc";
 };
 
+const NETMIRROR_APP_UA =
+  "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Safari/537.36 /OS.Gatu v3.0";
+
 export const getNetMirrorMobileHeaders = (baseUrl: string, cookieStr?: string) => {
   const headers: Record<string, string> = {
-    "User-Agent":
-      "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Safari/537.36 /OS.Gatu v3.0",
+    "User-Agent": NETMIRROR_APP_UA,
     Referer: `${baseUrl}/home`,
     Origin: baseUrl,
     Accept: "application/json, text/plain, */*",
@@ -42,91 +44,377 @@ export const getNetMirrorMobileHeaders = (baseUrl: string, cookieStr?: string) =
   return headers;
 };
 
-export const unlockNetMirrorMobileSession = async (
+const getHeaderValue = (headers: any, targetName: string): string => {
+  if (!headers || typeof headers !== "object") return "";
+  if (typeof headers.get === "function") {
+    return String(headers.get(targetName) || "");
+  }
+  const needle = targetName.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === needle && value !== undefined && value !== null) {
+      return Array.isArray(value) ? value.join(", ") : String(value);
+    }
+  }
+  return "";
+};
+
+const getSetCookieList = (headers: any): string[] => {
+  if (!headers || typeof headers !== "object") return [];
+  const raw =
+    headers["set-cookie"] ||
+    headers["Set-Cookie"] ||
+    headers["x-set-cookie"] ||
+    headers["X-Set-Cookie"] ||
+    (typeof headers.get === "function"
+      ? headers.get("set-cookie") || headers.get("x-set-cookie")
+      : undefined);
+  if (!raw) return [];
+  return Array.isArray(raw) ? raw.map(String) : [String(raw)];
+};
+
+export const isCloudflareChallenge = (response: any): boolean => {
+  if (!response) return false;
+  const cfMitigated = getHeaderValue(response.headers, "cf-mitigated");
+  if (cfMitigated.toLowerCase() === "challenge") {
+    return true;
+  }
+  const data = typeof response.data === "string" ? response.data : "";
+  if (
+    /<title>\s*(?:Just a moment|Attention Required)[^<]*<\/title>|<form[^>]+id=["']challenge-form["']|id=["']cf-challenge-running["']|challenges\.cloudflare\.com\/turnstile|\/cdn-cgi\/challenge-platform/i.test(
+      data
+    )
+  ) {
+    return true;
+  }
+  const server = getHeaderValue(response.headers, "server");
+  return response.status === 403 && server.toLowerCase().includes("cloudflare");
+};
+
+export const extractNetMirrorVerifyConfig = (
+  html: string,
+  baseUrl: string,
+  addhash: string,
+  rand: number = Math.random()
+): { userverUrl: string; verifyUrl: string; verifyField: string } => {
+  const normalizedBase = baseUrl.replace(/\/+$/, "");
+  const hostDomain = normalizedBase.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const activeHtml = String(html || "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^[ \t]*\/\/.*$/gm, "");
+
+  const vsiteMatch = activeHtml.match(/\b(?:var|let|const)\s+Vsite2?\s*=\s*["']([^"']+)["']/);
+  const vsite = vsiteMatch ? vsiteMatch[1] : "userver";
+
+  const quryMatch = activeHtml.match(/\b(?:var|let|const)\s+Qury\s*=\s*["']([^"']+)["']/);
+  const qury = quryMatch ? quryMatch[1] : "ffr455";
+
+  const msiteDynMatch = activeHtml.match(
+    /\b(?:var|let|const)\s+Msite\s*=\s*["'](https?:\/\/)["']\s*\+\s*Vsite2?\s*\+\s*["']([^"']+)["']/
+  );
+  const msiteLitMatch = activeHtml.match(
+    /\b(?:var|let|const)\s+Msite\s*=\s*["'](https?:\/\/[^"']+)["']/
+  );
+  const msite = msiteDynMatch
+    ? `${msiteDynMatch[1]}${vsite}${msiteDynMatch[2]}`
+    : msiteLitMatch
+    ? msiteLitMatch[1]
+    : `https://${vsite}.${hostDomain}/`;
+
+  let userverUrl = "";
+  const caseAMatch = activeHtml.match(
+    /window\.open\(\s*Msite\s*\+\s*["']([^"']*?)["']\s*\+\s*Qury\s*\+\s*["']([^"']*?)["']\s*\+\s*\w+(?:\s*\+\s*["']([^"']*?)["'])?/
+  );
+  if (caseAMatch) {
+    const sep1 = caseAMatch[1] || "";
+    const sep2 = caseAMatch[2] || "";
+    const suffix = caseAMatch[3] || "";
+    userverUrl = `${msite}${sep1}${qury}${sep2}${addhash}${suffix}${
+      suffix.endsWith("=") ? String(rand) : ""
+    }`;
+  } else {
+    const caseBMatch = activeHtml.match(
+      /(?:window\.open\(\s*|window\.location(?:\.href)?\s*=\s*)["'](https?:\/\/[^"']+|\/[^"']+)["']\s*\+\s*addhash\w*(?:\s*\+\s*["']([^"']*)["'])?/
+    );
+    if (caseBMatch) {
+      const rawPrefix = caseBMatch[1];
+      const prefixUrl = rawPrefix.startsWith("/")
+        ? `${normalizedBase}${rawPrefix}`
+        : rawPrefix;
+      const suffix = caseBMatch[2] || "";
+      userverUrl = `${prefixUrl}${addhash}${suffix}${
+        suffix.endsWith("=") ? String(rand) : ""
+      }`;
+    } else {
+      userverUrl = `${msite.replace(/\/?$/, "/")}?${qury}=${addhash}&a=y&t=${rand}`;
+    }
+  }
+
+  const ajaxMatch = activeHtml.match(
+    /\$\.ajax\(\s*\{[\s\S]*?url\s*:\s*["']([^"']*verify[^"']*)["'][\s\S]*?data\s*:\s*\{\s*([a-zA-Z0-9_]+)\s*:/
+  );
+  let verifyUrl = `${normalizedBase}/mobile/verify2.php`;
+  let verifyField = "verify";
+  if (ajaxMatch) {
+    const verifyPath = ajaxMatch[1];
+    verifyUrl = verifyPath.startsWith("http")
+      ? verifyPath
+      : verifyPath.startsWith("/")
+      ? `${normalizedBase}${verifyPath}`
+      : `${normalizedBase}/${verifyPath}`;
+    verifyField = ajaxMatch[2] || "verify";
+  }
+
+  return { userverUrl, verifyUrl, verifyField };
+};
+
+const extractHeaderSessionToken = (headers: any): string | undefined => {
+  for (const cookie of getSetCookieList(headers)) {
+    const token = usableSessionToken(cookie.match(/t_hash_t=([^;]+)/)?.[1]);
+    if (token) return token;
+  }
+  return undefined;
+};
+
+const buildPollCookie = (addhash: string, initialCookie: string): string => {
+  const hasAddhash = /(?:^|;\s*)addhash=/i.test(initialCookie);
+  return [
+    "ext_name=ojplmecpdpgccookcobabopnaifgidhf",
+    hasAddhash ? "" : `addhash=${encodeURIComponent(addhash)}`,
+    initialCookie,
+  ]
+    .filter(Boolean)
+    .join("; ");
+};
+
+const parseVerifyBody = (data: unknown): { statusup?: string; c?: string } | null => {
+  if (data && typeof data === "object") {
+    return data as { statusup?: string; c?: string };
+  }
+  if (typeof data === "string") {
+    try {
+      const parsed = JSON.parse(data);
+      return parsed && typeof parsed === "object"
+        ? (parsed as { statusup?: string; c?: string })
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
+
+const readJarSessionToken = async (
   providerContext: ProviderContext,
   baseUrl: string
 ): Promise<string | undefined> => {
-  const { axios, kvStore } = providerContext;
   try {
-    const appUa =
-      "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Safari/537.36 /OS.Gatu v3.0";
+    if (!providerContext.getCookies) return undefined;
+    const siteCookies = await providerContext.getCookies(baseUrl);
+    return usableSessionToken(siteCookies?.t_hash_t);
+  } catch {
+    return undefined;
+  }
+};
 
+const persistSessionToken = async (
+  kvStore: ProviderContext["kvStore"] | undefined,
+  token: string
+): Promise<void> => {
+  if (!kvStore) return;
+  try {
+    await kvStore.set("t_hash_t", token);
+    await kvStore.set("t_hash_t_data", { token, ts: Date.now() });
+  } catch {}
+};
+
+const triggerNetMirrorUserver = async (
+  providerContext: ProviderContext,
+  baseUrl: string,
+  userverUrl: string,
+  initialCookie: string
+): Promise<boolean> => {
+  const { axios, kvStore } = providerContext;
+  let userverOrigin = "";
+  try {
+    userverOrigin = new URL(userverUrl).origin;
+  } catch {
+    userverOrigin = baseUrl.replace(/\/+$/, "");
+  }
+  const cfCacheKey = `netmirror_cf:${userverOrigin}`;
+
+  let cachedCf: { cookies: string; userAgent: string; ts: number } | undefined;
+  try {
+    if (kvStore) {
+      cachedCf = await kvStore.get<{ cookies: string; userAgent: string; ts: number }>(
+        cfCacheKey
+      );
+    }
+  } catch {}
+
+  let initialRes: any;
+  try {
+    initialRes = await axios.get(userverUrl, {
+      headers: {
+        "User-Agent": cachedCf?.userAgent || NETMIRROR_APP_UA,
+        Referer: `${baseUrl}/mobile/home?app=1`,
+        Cookie: [cachedCf?.cookies, initialCookie].filter(Boolean).join("; "),
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+      maxRedirects: 0,
+      validateStatus: () => true,
+      timeout: 6000,
+    });
+  } catch (err: any) {
+    if (err?.response && isCloudflareChallenge(err.response)) {
+      initialRes = err.response;
+    } else {
+      return false;
+    }
+  }
+
+  if (!isCloudflareChallenge(initialRes)) {
+    return true;
+  }
+
+  try {
+    if (kvStore) {
+      await kvStore.delete(cfCacheKey);
+    }
+  } catch {}
+
+  if (typeof providerContext.openWebView !== "function") {
+    console.log(
+      "NetMirror userver requires Cloudflare WebView verification or manual t_hash_t in Provider Settings."
+    );
+    return false;
+  }
+
+  try {
+    const wafResult = await providerContext.openWebView(userverUrl, {
+      title: "Verify NetMirror",
+      description: "Complete the Cloudflare security check to unlock NetMirror.",
+      waitForCookie: "cf_clearance",
+      force: true,
+      timeoutMs: 120000,
+    });
+
+    if (wafResult?.cookies && /cf_clearance=/i.test(wafResult.cookies) && kvStore) {
+      try {
+        await kvStore.set(cfCacheKey, {
+          cookies: wafResult.cookies,
+          userAgent: wafResult.userAgent || "",
+          ts: Date.now(),
+        });
+      } catch {}
+    }
+
+    await axios
+      .get(userverUrl, {
+        headers: {
+          ...(wafResult?.userAgent ? { "User-Agent": wafResult.userAgent } : {}),
+          Referer: `${baseUrl}/mobile/home?app=1`,
+          Cookie: [wafResult?.cookies, initialCookie].filter(Boolean).join("; "),
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+        maxRedirects: 0,
+        validateStatus: () => true,
+        timeout: 6000,
+      })
+      .catch(() => null);
+
+    return true;
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (/navigated to another website/i.test(msg)) {
+      return true;
+    }
+    return false;
+  }
+};
+
+export const unlockNetMirrorMobileSession = async (
+  providerContext: ProviderContext,
+  baseUrl: string,
+  options?: {
+    pollIntervalMs?: number;
+    maxWaitMs?: number;
+    maxWaitingClickPolls?: number;
+  }
+): Promise<string | undefined> => {
+  const { axios, kvStore } = providerContext;
+  const pollIntervalMs = options?.pollIntervalMs ?? 2000;
+  const maxWaitMs = options?.maxWaitMs ?? 45000;
+  const maxWaitingClickPolls = options?.maxWaitingClickPolls ?? 5;
+
+  try {
     const homeRes = await axios.get(`${baseUrl}/mobile/home?app=1`, {
       headers: {
-        "User-Agent": appUa,
+        "User-Agent": NETMIRROR_APP_UA,
         "X-Requested-With": "com.netmirror.app",
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       },
       timeout: 8000,
     });
 
-    const setCookies =
-      homeRes.headers?.["set-cookie"] ||
-      homeRes.headers?.["x-set-cookie"] ||
-      [];
-    const cookiesArr = Array.isArray(setCookies) ? setCookies : [setCookies];
-    const initialCookie = cookiesArr
-      .map((c: string) => String(c).split(";")[0])
+    const initialCookie = getSetCookieList(homeRes.headers)
+      .map((c: string) => c.split(";")[0].trim())
       .filter(Boolean)
       .join("; ");
 
     // A session can already be verified (e.g. another mirror unlocked it).
     // Cache a returned token even when the page has no verification form.
-    for (const cookie of cookiesArr) {
-      const token = usableSessionToken(String(cookie).match(/t_hash_t=([^;]+)/)?.[1]);
-      if (token) {
-        if (kvStore) {
-          await kvStore.set("t_hash_t", token);
-          await kvStore.set("t_hash_t_data", { token, ts: Date.now() });
-        }
-        return token;
-      }
+    const directToken = extractHeaderSessionToken(homeRes.headers);
+    if (directToken) {
+      await persistSessionToken(kvStore, directToken);
+      return directToken;
     }
 
     const html = typeof homeRes.data === "string" ? homeRes.data : "";
     const matchAddHash = html.match(/data-addhash=["']([^"']+)["']/);
     const addhash = matchAddHash ? matchAddHash[1] : null;
 
-    if (!addhash) return undefined;
+    if (!addhash) {
+      const jarToken = await readJarSessionToken(providerContext, baseUrl);
+      if (jarToken) {
+        await persistSessionToken(kvStore, jarToken);
+        return jarToken;
+      }
+      return undefined;
+    }
 
-    // Trigger the ad visit via userver
-    const hostDomain = baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    const userverUrl = `https://userver.${hostDomain}/?hee5=${addhash}&a=y&t=${Math.random()}`;
-    await axios
-      .get(userverUrl, {
-        headers: {
-          "User-Agent": appUa,
-          Referer: `${baseUrl}/mobile/home?app=1`,
-          Cookie: initialCookie,
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        },
-        maxRedirects: 0,
-        validateStatus: () => true,
-        timeout: 5000,
-      })
-      .catch(() => {});
+    const { userverUrl, verifyUrl, verifyField } = extractNetMirrorVerifyConfig(
+      html,
+      baseUrl,
+      addhash
+    );
 
-    // Poll mobile/verify2.php until verified (server timer runs ~20-25 seconds)
-    const pollCookie = [
-      "ext_name=ojplmecpdpgccookcobabopnaifgidhf",
-      `addhash=${encodeURIComponent(addhash)}`,
-      initialCookie,
-    ]
-      .filter(Boolean)
-      .join("; ");
+    const triggered = await triggerNetMirrorUserver(
+      providerContext,
+      baseUrl,
+      userverUrl,
+      initialCookie
+    );
+    if (!triggered) {
+      return undefined;
+    }
 
+    // Poll verify endpoint until verified (server timer runs ~20-25 seconds)
+    const pollCookie = buildPollCookie(addhash, initialCookie);
     const startTime = Date.now();
     let verifiedToken: string | undefined;
+    let waitingClickCount = 0;
 
-    while (Date.now() - startTime < 45000) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+    while (Date.now() - startTime < maxWaitMs) {
+      if (pollIntervalMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+      }
       try {
         const vRes = await axios.post(
-          `${baseUrl}/mobile/verify2.php`,
-          `verify=${encodeURIComponent(addhash)}`,
+          verifyUrl,
+          `${verifyField}=${encodeURIComponent(addhash)}`,
           {
             headers: {
-              "User-Agent": appUa,
+              "User-Agent": NETMIRROR_APP_UA,
               "X-Requested-With": "XMLHttpRequest",
               "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
               Referer: `${baseUrl}/mobile/home`,
@@ -138,31 +426,22 @@ export const unlockNetMirrorMobileSession = async (
           }
         );
 
-        const vSetCookies =
-          vRes.headers?.["set-cookie"] ||
-          vRes.headers?.["x-set-cookie"] ||
-          [];
-        const vCookiesArr = Array.isArray(vSetCookies) ? vSetCookies : [vSetCookies];
-        for (const sc of vCookiesArr) {
-          if (typeof sc === "string" && sc.includes("t_hash_t=")) {
-            const tokenMatch = sc.match(/t_hash_t=([^;]+)/);
-            if (tokenMatch && !tokenMatch[1].includes("::99")) {
-              verifiedToken = decodeURIComponent(tokenMatch[1]);
-              break;
-            }
-          }
-        }
+        const vData = parseVerifyBody(vRes.data);
+        verifiedToken =
+          extractHeaderSessionToken(vRes.headers) ||
+          (await readJarSessionToken(providerContext, baseUrl));
 
         if (verifiedToken) {
           break;
         }
 
-        if (vRes.data?.statusup === "All Done") {
+        const statusUp = vData?.statusup || "";
+        if (statusUp.toLowerCase().includes("all done")) {
           // In the browser, 'location.reload()' is called upon 'All Done', which refreshes the cookie
           const reloadRes = await axios
             .get(`${baseUrl}/mobile/home?app=1`, {
               headers: {
-                "User-Agent": appUa,
+                "User-Agent": NETMIRROR_APP_UA,
                 "X-Requested-With": "com.netmirror.app",
                 Cookie: pollCookie,
               },
@@ -170,28 +449,25 @@ export const unlockNetMirrorMobileSession = async (
             })
             .catch(() => null);
 
-          const rSetCookies =
-            reloadRes?.headers?.["set-cookie"] ||
-            reloadRes?.headers?.["x-set-cookie"] ||
-            [];
-          const rCookiesArr = Array.isArray(rSetCookies) ? rSetCookies : [rSetCookies];
-          for (const sc of rCookiesArr) {
-            if (typeof sc === "string" && sc.includes("t_hash_t=")) {
-              const tokenMatch = sc.match(/t_hash_t=([^;]+)/);
-              if (tokenMatch && !tokenMatch[1].includes("::99")) {
-                verifiedToken = decodeURIComponent(tokenMatch[1]);
-                break;
-              }
-            }
-          }
+          verifiedToken =
+            extractHeaderSessionToken(reloadRes?.headers) ||
+            (await readJarSessionToken(providerContext, baseUrl));
           break;
+        }
+
+        if (/waiting for your ads click/i.test(statusUp)) {
+          waitingClickCount++;
+          if (waitingClickCount >= maxWaitingClickPolls) {
+            break;
+          }
+        } else {
+          waitingClickCount = 0;
         }
       } catch {}
     }
 
-    if (verifiedToken && kvStore) {
-      await kvStore.set("t_hash_t", verifiedToken);
-      await kvStore.set("t_hash_t_data", { token: verifiedToken, ts: Date.now() });
+    if (verifiedToken) {
+      await persistSessionToken(kvStore, verifiedToken);
     }
 
     return verifiedToken;
@@ -255,11 +531,17 @@ export const getNetMirrorCookie = async (
     }
   } catch {}
 
+  if (!t_hash_t) {
+    t_hash_t = await readJarSessionToken(providerContext, baseUrl);
+    if (t_hash_t) {
+      await persistSessionToken(kvStore, t_hash_t);
+    }
+  }
+
   if (!t_hash_t && unlockIfMissing) {
     t_hash_t = await unlockSharedSession(providerContext, baseUrl);
-    if (t_hash_t && kvStore) {
-      await kvStore.set("t_hash_t", t_hash_t);
-      await kvStore.set("t_hash_t_data", { token: t_hash_t, ts: Date.now() });
+    if (t_hash_t) {
+      await persistSessionToken(kvStore, t_hash_t);
     }
   }
 
@@ -413,6 +695,7 @@ interface HomeTray {
 }
 
 const homeTrayCache = new Map<string, { trays: HomeTray[]; timestamp: number }>();
+const inFlightHomeTrays = new Map<string, Promise<HomeTray[]>>();
 const titleCache = new Map<string, string>();
 
 const parseHtmlTrays = (html: string, cheerio: any): HomeTray[] => {
@@ -499,93 +782,108 @@ export const getCachedHomeTrays = async (
     return cached.trays;
   }
 
-  try {
-    const { axios, cheerio } = providerContext;
-    const baseUrl = await getNetMirrorBaseUrl(providerContext);
-    // First ask the site with the author-scoped cookie jar. A sibling mirror
-    // may already have verified this domain, even when this provider's KV is
-    // empty. The HTTP layer adds that cookie automatically.
-    let cookies = await getNetMirrorCookie(providerContext, prefix, false);
-    const url = `${baseUrl}/mobile/home?app=1`;
+  const baseUrl = await getNetMirrorBaseUrl(providerContext);
+  const inFlightKey = `${baseUrl}|${prefix}`;
+  const existingRequest = inFlightHomeTrays.get(inFlightKey);
+  if (existingRequest) {
+    return existingRequest;
+  }
 
-    const homeHeaders = {
-      ...getNetMirrorMobileHeaders(baseUrl, cookies),
-      Accept:
-        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-      "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
-      "X-Requested-With": "XMLHttpRequest",
-      Referer: `${baseUrl}/mobile/home?app=1`,
-    };
+  const requestPromise = (async (): Promise<HomeTray[]> => {
+    try {
+      const { axios, cheerio } = providerContext;
+      // First ask the site with the author-scoped cookie jar. A sibling mirror
+      // may already have verified this domain, even when this provider's KV is
+      // empty. The HTTP layer adds that cookie automatically.
+      let cookies = await getNetMirrorCookie(providerContext, prefix, false);
+      const url = `${baseUrl}/mobile/home?app=1`;
 
-    const res = await axios.get(url, {
-      headers: homeHeaders,
-      timeout: 10000,
-    });
+      const homeHeaders = {
+        ...getNetMirrorMobileHeaders(baseUrl, cookies),
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+        "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+        "X-Requested-With": "XMLHttpRequest",
+        Referer: `${baseUrl}/mobile/home?app=1`,
+      };
 
-    const html = typeof res.data === "string" ? res.data : "";
-    let trays: HomeTray[] = parseHtmlTrays(html, cheerio);
+      const res = await axios.get(url, {
+        headers: homeHeaders,
+        timeout: 10000,
+      });
 
-    // If home page returned the ad verification screen (data-addhash) or 0 trays because session is unverified:
-    if (
-      trays.length === 0 &&
-      (html.includes("data-addhash") || html.includes("verify2.php") ||
-        !cookies.includes("t_hash_t="))
-    ) {
-      if (providerContext.kvStore) {
+      const html = typeof res.data === "string" ? res.data : "";
+      let trays: HomeTray[] = parseHtmlTrays(html, cheerio);
+
+      // If home page returned the ad verification screen (data-addhash) or 0 trays because session is unverified:
+      if (
+        trays.length === 0 &&
+        (html.includes("data-addhash") || html.includes("verify2.php") ||
+          !cookies.includes("t_hash_t="))
+      ) {
+        if (providerContext.kvStore) {
+          try {
+            await providerContext.kvStore.delete("t_hash_t");
+            await providerContext.kvStore.delete("t_hash_t_data");
+          } catch {}
+        }
+
+        const newCookie = await unlockSharedSession(providerContext, baseUrl);
+
+        if (newCookie && !newCookie.includes("::99")) {
+          const freshCookies = `t_hash_t=${newCookie}; hd=on; ott=${prefix === "hs" ? "dp" : prefix === "pv" ? "pv" : "nf"}`;
+          cookies = freshCookies;
+          const retryRes = await axios.get(url, {
+            headers: {
+              ...getNetMirrorMobileHeaders(baseUrl, freshCookies),
+              Accept:
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+              "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+              "X-Requested-With": "XMLHttpRequest",
+              Referer: `${baseUrl}/mobile/home?app=1`,
+            },
+            timeout: 10000,
+          });
+          trays = parseHtmlTrays(retryRes.data, cheerio);
+        }
+      }
+
+      if (prefix === "hs") {
         try {
-          await providerContext.kvStore.delete("t_hash_t");
-          await providerContext.kvStore.delete("t_hash_t_data");
+          const hsCookies = cookies.replace("ott=dp", "ott=hs").replace("ott=nf", "ott=hs");
+          const hsRes = await axios.get(url, {
+            headers: {
+              ...homeHeaders,
+              Cookie: hsCookies,
+            },
+            timeout: 10000,
+          });
+          const hsTrays = parseHtmlTrays(hsRes.data, cheerio);
+          for (const ht of hsTrays) {
+            if (!trays.some((t) => t.title.toLowerCase() === ht.title.toLowerCase())) {
+              trays.push(ht);
+            }
+          }
         } catch {}
       }
 
-      const newCookie = await unlockSharedSession(providerContext, baseUrl);
-
-      if (newCookie && !newCookie.includes("::99")) {
-        const freshCookies = `t_hash_t=${newCookie}; hd=on; ott=${prefix === "hs" ? "dp" : prefix === "pv" ? "pv" : "nf"}`;
-        cookies = freshCookies;
-        const retryRes = await axios.get(url, {
-          headers: {
-            ...getNetMirrorMobileHeaders(baseUrl, freshCookies),
-            Accept:
-              "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-            "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
-            "X-Requested-With": "XMLHttpRequest",
-            Referer: `${baseUrl}/mobile/home?app=1`,
-          },
-          timeout: 10000,
-        });
-        trays = parseHtmlTrays(retryRes.data, cheerio);
+      if (trays.length > 0) {
+        homeTrayCache.set(prefix, { trays, timestamp: Date.now() });
+        return trays;
       }
+    } catch (err) {
+      console.error(`getCachedHomeTrays error [${prefix}]:`, err);
     }
 
-    if (prefix === "hs") {
-      try {
-        const hsCookies = cookies.replace("ott=dp", "ott=hs").replace("ott=nf", "ott=hs");
-        const hsRes = await axios.get(url, {
-          headers: {
-            ...homeHeaders,
-            Cookie: hsCookies,
-          },
-          timeout: 10000,
-        });
-        const hsTrays = parseHtmlTrays(hsRes.data, cheerio);
-        for (const ht of hsTrays) {
-          if (!trays.some((t) => t.title.toLowerCase() === ht.title.toLowerCase())) {
-            trays.push(ht);
-          }
-        }
-      } catch {}
+    return cached ? cached.trays : [];
+  })().finally(() => {
+    if (inFlightHomeTrays.get(inFlightKey) === requestPromise) {
+      inFlightHomeTrays.delete(inFlightKey);
     }
+  });
 
-    if (trays.length > 0) {
-      homeTrayCache.set(prefix, { trays, timestamp: Date.now() });
-      return trays;
-    }
-  } catch (err) {
-    console.error(`getCachedHomeTrays error [${prefix}]:`, err);
-  }
-
-  return cached ? cached.trays : [];
+  inFlightHomeTrays.set(inFlightKey, requestPromise);
+  return requestPromise;
 };
 
 export const netMirrorGetPosts = async ({
@@ -1215,7 +1513,7 @@ export const netMirrorGetStream = async ({
           } catch {}
         }
 
-        const newCookie = await unlockNetMirrorMobileSession(providerContext, baseUrl);
+        const newCookie = await unlockSharedSession(providerContext, baseUrl);
 
         if (newCookie && !newCookie.includes("::99")) {
           if (providerContext.kvStore) {
