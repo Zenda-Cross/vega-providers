@@ -22,27 +22,40 @@ function utf8Decode(bytes: Uint8Array): string {
   return decodeURIComponent(escape(bin));
 }
 
+const B64U_CHARS =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
 function b64uEncode(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  const b64 =
-    typeof btoa === "function"
-      ? btoa(bin)
-      : Buffer.from(bytes).toString("base64");
-  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += B64U_CHARS[b0 >> 2];
+    out += B64U_CHARS[((b0 & 3) << 4) | (b1 >> 4)];
+    if (i + 1 < bytes.length) out += B64U_CHARS[((b1 & 15) << 2) | (b2 >> 6)];
+    if (i + 2 < bytes.length) out += B64U_CHARS[b2 & 63];
+  }
+  return out;
 }
 
 function b64uDecode(str: string): Uint8Array {
-  const b64 =
-    str.replace(/-/g, "+").replace(/_/g, "/") +
-    "=".repeat((4 - (str.length % 4)) % 4);
-  if (typeof atob === "function") {
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+  const clean = str.replace(/=+$/, "");
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let acc = 0;
+  let bits = 0;
+  let idx = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const v = B64U_CHARS.indexOf(clean[i]);
+    if (v === -1) continue;
+    acc = (acc << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[idx++] = (acc >> bits) & 255;
+    }
   }
-  return new Uint8Array(Buffer.from(b64, "base64"));
+  return out.subarray(0, idx);
 }
 
 function concatBytes(...parts: Uint8Array[]): Uint8Array {
@@ -398,8 +411,29 @@ type PlayCryptoSession = {
 const sessionCache = new Map<string, PlayCryptoSession>();
 const pendingNegotiations = new Map<string, Promise<PlayCryptoSession | null>>();
 
-function hasSubtle(): boolean {
-  return Boolean(globalThis.crypto?.subtle);
+let subtleVerified: boolean | null = null;
+
+async function canUseSubtle(): Promise<boolean> {
+  if (subtleVerified !== null) return subtleVerified;
+  const subtle = typeof globalThis !== "undefined" ? globalThis.crypto?.subtle : undefined;
+  if (!subtle) {
+    subtleVerified = false;
+    return false;
+  }
+  try {
+    const hkdf = await subtle.importKey("raw", new Uint8Array(32), "HKDF", false, ["deriveKey"]);
+    await subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new Uint8Array(4) },
+      hkdf,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"],
+    );
+    subtleVerified = true;
+  } catch {
+    subtleVerified = false;
+  }
+  return subtleVerified;
 }
 
 async function negotiateSession(
@@ -408,7 +442,8 @@ async function negotiateSession(
   providerContext?: ProviderContext,
   signal?: AbortSignal,
 ): Promise<PlayCryptoSession | null> {
-  const subtle = hasSubtle() ? globalThis.crypto.subtle : null;
+  const useSubtle = await canUseSubtle();
+  const subtle = useSubtle ? globalThis.crypto.subtle : null;
 
   let clientPubB64u: string;
   let subtlePrivateKey: CryptoKey | null = null;
@@ -553,19 +588,19 @@ async function getSession(
 }
 
 function buildSignPayload(
-  url: URL,
+  entries: Array<[string, string]>,
   kid: string,
   requestId: string,
   timestamp: string,
 ): Uint8Array {
-  const entries = Array.from(url.searchParams.entries()).sort(([a], [b]) =>
+  const sorted = [...entries].sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0,
   );
   const parts: Uint8Array[] = [
     utf8Encode("wefeed-play-sign-v1"),
-    u32be(entries.length),
+    u32be(sorted.length),
   ];
-  for (const [k, v] of entries) {
+  for (const [k, v] of sorted) {
     parts.push(lenPrefixed(k), lenPrefixed(v));
   }
   parts.push(
@@ -575,6 +610,19 @@ function buildSignPayload(
     lenPrefixed(timestamp),
   );
   return concatBytes(...parts);
+}
+
+function parseQueryEntries(query: string): Array<[string, string]> {
+  if (!query) return [];
+  const entries: Array<[string, string]> = [];
+  for (const part of query.split("&")) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    const k = decodeURIComponent((eq < 0 ? part : part.slice(0, eq)).replace(/\+/g, " "));
+    const v = decodeURIComponent((eq < 0 ? "" : part.slice(eq + 1)).replace(/\+/g, " "));
+    entries.push([k, v]);
+  }
+  return entries;
 }
 
 const RETRY_REASONS = new Set([
@@ -590,10 +638,15 @@ export async function fetchPlayV2(
   providerContext?: ProviderContext,
   signal?: AbortSignal,
 ): Promise<{ status: number; data: any }> {
-  const v2Params = new URLSearchParams(params.toString());
-  if (!v2Params.has("streamSignType")) v2Params.set("streamSignType", "1");
-  const playUrl = new URL(`${apiBase.replace(/\/$/, "")}${PLAY_V2_PATH}`);
-  playUrl.search = v2Params.toString();
+  const baseQuery = params.toString();
+  const entries = parseQueryEntries(baseQuery);
+  if (!entries.some(([k]) => k === "streamSignType")) {
+    entries.push(["streamSignType", "1"]);
+  }
+  const queryString = entries
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
+  const playUrl = `${apiBase.replace(/\/$/, "")}${PLAY_V2_PATH}?${queryString}`;
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const session = await getSession(apiBase, headers, providerContext, signal);
@@ -603,10 +656,10 @@ export async function fetchPlayV2(
     const timestamp = String(
       Math.floor((Date.now() + session.serverTimeOffsetMs) / 1000),
     );
-    const signPayload = buildSignPayload(playUrl, session.kid, requestId, timestamp);
+    const signPayload = buildSignPayload(entries, session.kid, requestId, timestamp);
 
     let signature: string;
-    if (session.subtleSignKey && hasSubtle()) {
+    if (session.subtleSignKey && subtleVerified) {
       const sigBuf = await globalThis.crypto.subtle.sign(
         "HMAC",
         session.subtleSignKey,
@@ -631,7 +684,7 @@ export async function fetchPlayV2(
     let status: number;
     let body: any;
     if (providerContext?.axios) {
-      const res = await providerContext.axios.get(playUrl.toString(), {
+      const res = await providerContext.axios.get(playUrl, {
         headers: reqHeaders,
         signal,
         timeout: 15000,
@@ -640,7 +693,7 @@ export async function fetchPlayV2(
       status = res.status;
       body = res.data;
     } else {
-      const res = await fetch(playUrl.toString(), { headers: reqHeaders, signal });
+      const res = await fetch(playUrl, { headers: reqHeaders, signal });
       status = res.status;
       body = await res.json().catch(() => null);
     }
@@ -666,7 +719,7 @@ export async function fetchPlayV2(
       );
 
       let plain: Uint8Array;
-      if (session.subtleAesKey && hasSubtle()) {
+      if (session.subtleAesKey && subtleVerified) {
         const decBuf = await globalThis.crypto.subtle.decrypt(
           {
             name: "AES-GCM",
