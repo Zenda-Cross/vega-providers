@@ -559,7 +559,7 @@
     "version": "1.4",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/durbinLive-square.jpg",
     "type": "global",
-    "disabled": false,
+    "disabled": true,
     "moduleVersionHeader": true
   },
   {
