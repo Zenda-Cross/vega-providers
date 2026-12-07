@@ -6,6 +6,7 @@ import {
   getProviderBaseUrl,
   parseNuxtDetail,
 } from "./utils";
+import { fetchPlayV2 } from "./playCrypto";
 
 type PlayStream = {
   format?: string;
@@ -147,54 +148,31 @@ async function fetchPlayData(
   providerContext?: ProviderContext,
   signal?: AbortSignal,
 ): Promise<any | null> {
-  const playUrl = absoluteUrl(
-    apiBase,
-    `/wefeed-h5api-bff/subject/play?${params.toString()}`,
-  );
   const headers = {
     ...requestHeaders,
     "User-Agent": ua,
     Referer: refererUrl,
+    Origin: apiBase,
+    "X-Request-Lang": "en",
   };
   try {
-    if (providerContext?.axios) {
-      const res = await providerContext.axios.get(playUrl, {
-        headers,
-        signal,
-        timeout: 15000,
-        validateStatus: () => true,
-      });
-      if (res.status === 429) {
-        throw new MovieBoxPlaybackLimitError("MovieBox is temporarily rate limiting playback. Please try again later.");
-      }
-      if (res.status === 406) return { noContent: true };
-      if (res.status < 200 || res.status >= 300) {
-        console.warn(`[movieBoxWeb] Play API HTTP ${res.status} for ${playUrl}`);
-        return null;
-      }
-      const json = res.data;
-      checkPlaybackLimit(json);
-      if (json?.code === 406 || json?.message?.includes("find no content")) {
-        return { noContent: true };
-      }
-      return json;
-    }
-
-    const response = await fetch(playUrl, {
+    const { status, data: json } = await fetchPlayV2(
+      apiBase,
+      params,
       headers,
+      providerContext,
       signal,
-    });
-    if (response.status === 429) {
-      throw new MovieBoxPlaybackLimitError("MovieBox is temporarily rate limiting playback. Please try again later.");
+    );
+    if (status === 429) {
+      throw new MovieBoxPlaybackLimitError(
+        "MovieBox is temporarily rate limiting playback. Please try again later.",
+      );
     }
-    if (response.status === 406) {
-      return { noContent: true };
-    }
-    if (!response.ok) {
-      console.warn(`[movieBoxWeb] Play API HTTP ${response.status} for ${playUrl}`);
+    if (status === 406) return { noContent: true };
+    if (status < 200 || status >= 300) {
+      console.warn(`[movieBoxWeb] Play V2 API HTTP ${status} for ${apiBase}`);
       return null;
     }
-    const json = await response.json();
     checkPlaybackLimit(json);
     if (json?.code === 406 || json?.message?.includes("find no content")) {
       return { noContent: true };
@@ -202,7 +180,7 @@ async function fetchPlayData(
     return json;
   } catch (err: any) {
     if (err instanceof MovieBoxPlaybackLimitError) throw err;
-    console.warn(`[movieBoxWeb] Play API fetch error for ${playUrl}:`, err?.message || err);
+    console.warn(`[movieBoxWeb] Play V2 API fetch error:`, err?.message || err);
     return null;
   }
 }
