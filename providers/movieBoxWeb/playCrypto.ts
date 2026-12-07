@@ -81,10 +81,20 @@ function lenPrefixed(s: string): Uint8Array {
   return concatBytes(u32be(b.length), b);
 }
 
+function getWebCrypto(): Crypto | undefined {
+  return typeof globalThis !== "undefined" &&
+    globalThis !== null &&
+    typeof (globalThis as any).crypto === "object" &&
+    (globalThis as any).crypto !== null
+    ? ((globalThis as any).crypto as Crypto)
+    : undefined;
+}
+
 function randomBytes(n: number): Uint8Array {
   const out = new Uint8Array(n);
-  if (typeof globalThis.crypto?.getRandomValues === "function") {
-    globalThis.crypto.getRandomValues(out);
+  const c = getWebCrypto();
+  if (c && typeof c.getRandomValues === "function") {
+    c.getRandomValues(out);
     return out;
   }
   for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
@@ -415,7 +425,7 @@ let subtleVerified: boolean | null = null;
 
 async function canUseSubtle(): Promise<boolean> {
   if (subtleVerified !== null) return subtleVerified;
-  const subtle = typeof globalThis !== "undefined" ? globalThis.crypto?.subtle : undefined;
+  const subtle = getWebCrypto()?.subtle;
   if (!subtle) {
     subtleVerified = false;
     return false;
@@ -443,7 +453,7 @@ async function negotiateSession(
   signal?: AbortSignal,
 ): Promise<PlayCryptoSession | null> {
   const useSubtle = await canUseSubtle();
-  const subtle = useSubtle ? globalThis.crypto.subtle : null;
+  const subtle = useSubtle ? getWebCrypto()?.subtle ?? null : null;
 
   let clientPubB64u: string;
   let subtlePrivateKey: CryptoKey | null = null;
@@ -659,8 +669,9 @@ export async function fetchPlayV2(
     const signPayload = buildSignPayload(entries, session.kid, requestId, timestamp);
 
     let signature: string;
-    if (session.subtleSignKey && subtleVerified) {
-      const sigBuf = await globalThis.crypto.subtle.sign(
+    const subtle = getWebCrypto()?.subtle;
+    if (session.subtleSignKey && subtleVerified && subtle) {
+      const sigBuf = await subtle.sign(
         "HMAC",
         session.subtleSignKey,
         signPayload as BufferSource,
@@ -719,8 +730,9 @@ export async function fetchPlayV2(
       );
 
       let plain: Uint8Array;
-      if (session.subtleAesKey && subtleVerified) {
-        const decBuf = await globalThis.crypto.subtle.decrypt(
+      const decSubtle = getWebCrypto()?.subtle;
+      if (session.subtleAesKey && subtleVerified && decSubtle) {
+        const decBuf = await decSubtle.decrypt(
           {
             name: "AES-GCM",
             iv: iv as BufferSource,
