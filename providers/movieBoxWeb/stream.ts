@@ -14,7 +14,21 @@ type PlayStream = {
   url?: string;
   resolutions?: string;
   vipLocked?: boolean;
+  signCookie?: string;
+  signHeaderKey?: string;
 };
+
+// DASH sources carry a per-stream token the website player adds as a request
+// header (e.g. X-MB-Token) on every manifest and segment request.
+function sourceHeaders(
+  source: PlayStream,
+  base: Record<string, string>,
+): Record<string, string> {
+  const key = source.signHeaderKey;
+  if (!key || !source.signCookie) return base;
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key)) return base;
+  return { ...base, [key]: source.signCookie };
+}
 
 type Caption = {
   lan?: string;
@@ -373,7 +387,7 @@ export const getStream = async function ({
           providerContext,
           signal,
         ),
-        headers: streamHeaders,
+        headers: sourceHeaders(source, streamHeaders),
       })),
     );
     if (isDownload) {

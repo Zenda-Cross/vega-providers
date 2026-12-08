@@ -641,6 +641,50 @@ const RETRY_REASONS = new Set([
   "IP_MISMATCH",
 ]);
 
+// The website player sends this header with every Play V2 request and the
+// API answers 406 without it. Report only what this runtime really exposes;
+// anything it cannot read is marked "u" (unsupported), as the site does.
+const FINGERPRINT_HEADER = "X-Play-Fingerprint";
+const FINGERPRINT_PAGE_ID = "ssr-movieboxId";
+
+function buildPlayFingerprint(pageUrl: string): string {
+  const nav: any = typeof navigator !== "undefined" ? navigator : undefined;
+  const d: Record<string, unknown> = {};
+  const e: Record<string, string> = {};
+  const read = (key: string, get: () => unknown) => {
+    try {
+      const value = get();
+      if (value === undefined || value === null || value === "") e[key] = "u";
+      else d[key] = value;
+    } catch {
+      e[key] = "e";
+    }
+  };
+  read("c", () => undefined); // canvas hash: not collected
+  read("g", () => undefined); // WebGL renderer: not collected
+  read("h", () => nav?.hardwareConcurrency);
+  read("m", () => nav?.deviceMemory);
+  read("s", () =>
+    typeof screen !== "undefined" ? [screen.width, screen.height] : undefined,
+  );
+  read("t", () => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  read("l", () =>
+    nav?.languages?.length
+      ? Array.from(nav.languages as string[]).slice(0, 3)
+      : nav?.language
+        ? [nav.language]
+        : undefined,
+  );
+  read("a", () => undefined); // UA client hints: not collected
+  read("p", () => nav?.platform);
+  read("w", () => nav?.webdriver);
+  const payload: Record<string, unknown> = { v: 1, d };
+  if (Object.keys(e).length) payload.e = e;
+  payload.url = pageUrl;
+  payload.pId = FINGERPRINT_PAGE_ID;
+  return b64uEncode(utf8Encode(JSON.stringify(payload)));
+}
+
 export async function fetchPlayV2(
   apiBase: string,
   params: URLSearchParams,
@@ -685,6 +729,9 @@ export async function fetchPlayV2(
 
     const reqHeaders = {
       ...headers,
+      [FINGERPRINT_HEADER]:
+        headers[FINGERPRINT_HEADER] ||
+        buildPlayFingerprint(headers.Referer || apiBase),
       "X-Play-Key-Id": session.kid,
       "X-Play-Request-Id": requestId,
       "X-Play-Sign-Version": SIGN_VERSION,
