@@ -479,14 +479,16 @@ test("verify2.php returning Waiting for your ads click repeatedly bails early af
 
 test("getNetMirrorCookie reuses t_hash_t from providerContext.getCookies across sibling mirrors without unlocking", async () => {
   const { getNetMirrorCookie } = loadNetMirror();
-  const kvStore = createKvStore();
+  const kvStore = createKvStore({
+    netmirror_base_url: { baseUrl: "https://net89.cc", ts: Date.now() },
+  });
   let networkCalls = 0;
   let webViewCalls = 0;
 
   const ctx = {
     kvStore,
     getCookies: async (url) => {
-      assert.equal(url, "https://net52.cc");
+      assert.equal(url, "https://net89.cc");
       return { t_hash_t: VALID_TOKEN };
     },
     openWebView: async () => {
@@ -515,7 +517,9 @@ test("getNetMirrorCookie reuses t_hash_t from providerContext.getCookies across 
 
 test("Concurrent getCachedHomeTrays calls coalesce into a single home fetch and unlock", async () => {
   const { getCachedHomeTrays } = loadNetMirror();
-  const kvStore = createKvStore();
+  const kvStore = createKvStore({
+    netmirror_base_url: { baseUrl: "https://net52.cc", ts: Date.now() },
+  });
   let homeCalls = 0;
   let userverCalls = 0;
   let verifyCalls = 0;
@@ -572,4 +576,443 @@ test("Concurrent getCachedHomeTrays calls coalesce into a single home fetch and 
   assert.equal(traysA[0].title, "Only on Netflix");
   assert.deepEqual(traysB, traysA);
   assert.deepEqual(traysC, traysA);
+});
+
+test("getNetMirrorBaseUrl resolves via check.php, caches in kvStore, coalesces concurrent lookups, honors baseUrlOverride, and falls back to net89.cc", async () => {
+  // 1. Dynamic resolution + coalescing + kvStore cache
+  {
+    const { getNetMirrorBaseUrl, DEFAULT_NETMIRROR_BASE_URL } = loadNetMirror();
+    assert.equal(DEFAULT_NETMIRROR_BASE_URL, "https://net89.cc");
+    const kvStore = createKvStore();
+    let checkCalls = 0;
+    const encoded = Buffer.from("https://net89.cc/mobile/home?app=1", "utf8").toString(
+      "base64"
+    );
+
+    const ctx = {
+      kvStore,
+      axios: {
+        get: async (url) => {
+          assert.equal(url, "https://mobiledetects.com/check.php");
+          checkCalls += 1;
+          await new Promise((r) => setTimeout(r, 10));
+          return {
+            status: 200,
+            data: { token_hash: encoded },
+          };
+        },
+      },
+    };
+
+    const [a, b, c] = await Promise.all([
+      getNetMirrorBaseUrl(ctx),
+      getNetMirrorBaseUrl(ctx),
+      getNetMirrorBaseUrl(ctx),
+    ]);
+    assert.equal(a, "https://net89.cc");
+    assert.equal(b, "https://net89.cc");
+    assert.equal(c, "https://net89.cc");
+    assert.equal(checkCalls, 1);
+    assert.equal(kvStore.store.get("netmirror_base_url").baseUrl, "https://net89.cc");
+
+    // Uses cached baseUrl without hitting check.php again
+    const again = await getNetMirrorBaseUrl(ctx);
+    assert.equal(again, "https://net89.cc");
+    assert.equal(checkCalls, 1);
+  }
+
+  // 2. Reads fresh kvStore cache when memory cache is cold
+  {
+    const { getNetMirrorBaseUrl } = loadNetMirror();
+    let checkCalls = 0;
+    const ctx = {
+      kvStore: createKvStore({
+        netmirror_base_url: { baseUrl: "https://net91.cc", ts: Date.now() },
+      }),
+      axios: {
+        get: async () => {
+          checkCalls += 1;
+          return {};
+        },
+      },
+    };
+    assert.equal(await getNetMirrorBaseUrl(ctx), "https://net91.cc");
+    assert.equal(checkCalls, 0);
+  }
+
+  // 3. Respects baseUrlOverride over check.php
+  {
+    const { getNetMirrorBaseUrl } = loadNetMirror();
+    let checkCalls = 0;
+    const ctx = {
+      kvStore: createKvStore({ baseUrlOverride: "https://custom.mirror.example/" }),
+      axios: {
+        get: async () => {
+          checkCalls += 1;
+          return {};
+        },
+      },
+    };
+    assert.equal(await getNetMirrorBaseUrl(ctx), "https://custom.mirror.example");
+    assert.equal(checkCalls, 0);
+  }
+
+  // 4. Falls back to DEFAULT_NETMIRROR_BASE_URL when all discovery domains fail
+  {
+    const { getNetMirrorBaseUrl } = loadNetMirror();
+    const ctx = {
+      kvStore: createKvStore(),
+      axios: {
+        get: async () => {
+          throw new Error("network down");
+        },
+      },
+    };
+    assert.equal(await getNetMirrorBaseUrl(ctx), "https://net89.cc");
+  }
+});
+
+test("Cloudflare 403 on baseUrl endpoints triggers openWebView once on mobile/home?app=1, strips managed cookies, and preserves ott + t_hash_t", async () => {
+  // Home trays (Prime Video ott=pv)
+  {
+    const { getCachedHomeTrays, NETMIRROR_APP_UA } = loadNetMirror();
+    const kvStore = createKvStore({
+      netmirror_base_url: { baseUrl: "https://net89.cc", ts: Date.now() },
+      t_hash_t: VALID_TOKEN,
+      t_hash_t_data: { token: VALID_TOKEN, ts: Date.now() },
+    });
+    const webViewCalls = [];
+    const seenHomeCookies = [];
+
+    const ctx = {
+      cheerio,
+      kvStore,
+      openWebView: async (url, options) => {
+        webViewCalls.push({ url, options });
+        return {
+          url,
+          data: "<html>ok</html>",
+          cookies: "cf_clearance=cf_site_1; ott=nf; hd=off; t_hash_t=bad::0::0::99",
+          userAgent: "CF-Home-UA/1.0",
+        };
+      },
+      axios: {
+        get: async (url, config = {}) => {
+          seenHomeCookies.push(config.headers?.Cookie || "");
+          if (seenHomeCookies.length === 1) {
+            return {
+              status: 403,
+              headers: { server: "cloudflare", "cf-mitigated": "challenge" },
+              data: "<title>Just a moment...</title>",
+            };
+          }
+          assert.equal(config.headers["User-Agent"], "CF-Home-UA/1.0");
+          return {
+            status: 200,
+            headers: {},
+            data: `
+              <div class="tray-container">
+                <h2>Drama TV</h2>
+                <article><a data-post="pv123"><img data-src="https://imgcdn.kim/pv/341/pv123.jpg" alt="Reacher" /></a></article>
+              </div>
+            `,
+          };
+        },
+      },
+    };
+
+    const trays = await getCachedHomeTrays(ctx, "pv");
+    assert.equal(webViewCalls.length, 1);
+    assert.equal(webViewCalls[0].url, "https://net89.cc/mobile/home?app=1");
+    assert.equal(webViewCalls[0].options.headers["User-Agent"], NETMIRROR_APP_UA);
+    assert.equal(webViewCalls[0].options.headers["X-Requested-With"], "com.netmirror.app");
+    assert.equal(
+      kvStore.store.get("netmirror_cf:https://net89.cc").cookies,
+      "cf_clearance=cf_site_1"
+    );
+    assert.match(seenHomeCookies[1], /cf_clearance=cf_site_1/);
+    assert.match(seenHomeCookies[1], /ott=pv/);
+    assert.match(seenHomeCookies[1], new RegExp(`t_hash_t=${VALID_TOKEN}`));
+    assert.doesNotMatch(seenHomeCookies[1], /ott=nf|::99/);
+    assert.equal(trays.length, 1);
+    assert.equal(trays[0].title, "Drama TV");
+  }
+
+  // Search, Meta, and Stream JSON endpoints open mobile/home?app=1 for Cloudflare clearance
+  for (const kind of ["search", "meta", "stream"]) {
+    const nm = loadNetMirror();
+    const kvStore = createKvStore({
+      netmirror_base_url: { baseUrl: "https://net89.cc", ts: Date.now() },
+      t_hash_t: VALID_TOKEN,
+      t_hash_t_data: { token: VALID_TOKEN, ts: Date.now() },
+    });
+    const webViewUrls = [];
+    let solved = false;
+
+    const ctx = {
+      kvStore,
+      openWebView: async (url) => {
+        webViewUrls.push(url);
+        solved = true;
+        return {
+          url,
+          cookies: "cf_clearance=cf_json_ok",
+          userAgent: nm.NETMIRROR_APP_UA,
+        };
+      },
+      axios: {
+        get: async (url, config = {}) => {
+          if (url.startsWith("https://net89.cc/mobile/") && !solved) {
+            return {
+              status: 403,
+              headers: { server: "cloudflare", "cf-mitigated": "challenge" },
+              data: "<title>Just a moment...</title>",
+            };
+          }
+          if (url.includes("/mobile/search.php")) {
+            assert.match(config.headers?.Cookie || "", /cf_clearance=cf_json_ok/);
+            return {
+              status: 200,
+              headers: {},
+              data: { searchResult: [{ id: "81446288", t: "From", y: "2022" }] },
+            };
+          }
+          if (url.includes("/mobile/post.php")) {
+            assert.match(config.headers?.Cookie || "", /cf_clearance=cf_json_ok/);
+            return {
+              status: 200,
+              headers: {},
+              data: { title: "From", desc: "Mystery town", year: "2022" },
+            };
+          }
+          if (url.includes("/mobile/playlist.php")) {
+            assert.match(config.headers?.Cookie || "", /cf_clearance=cf_json_ok/);
+            return {
+              status: 200,
+              headers: {},
+              data: [
+                {
+                  sources: [{ file: "/hls/81446288/1080p.m3u8", label: "Full HD" }],
+                },
+              ],
+            };
+          }
+          if (url.includes("/1080p.m3u8")) {
+            return { status: 200, headers: {}, data: "#EXTM3U\n" };
+          }
+          throw new Error(`Unexpected GET ${url}`);
+        },
+      },
+    };
+
+    if (kind === "search") {
+      const posts = await nm.netMirrorSearch({
+        searchQuery: "From",
+        page: 1,
+        prefix: "",
+        providerContext: ctx,
+      });
+      assert.equal(posts.length, 1);
+      assert.equal(posts[0].title, "From");
+    } else if (kind === "meta") {
+      const meta = await nm.netMirrorGetMeta({
+        link: "81446288||From",
+        prefix: "",
+        providerContext: ctx,
+      });
+      assert.equal(meta.title, "From");
+      assert.equal(meta.synopsis, "Mystery town");
+    } else {
+      const streams = await nm.netMirrorGetStream({
+        id: "81446288||From",
+        prefix: "",
+        providerContext: ctx,
+      });
+      assert.equal(streams.length, 1);
+      assert.equal(streams[0].link, "https://net89.cc/hls/81446288/1080p.m3u8");
+    }
+
+    assert.deepEqual(webViewUrls, ["https://net89.cc/mobile/home?app=1"]);
+  }
+});
+
+test("Cancelling openWebView on baseUrl Cloudflare challenge returns [] without re-prompting or calling unlockSharedSession", async () => {
+  const { getCachedHomeTrays } = loadNetMirror();
+  const kvStore = createKvStore({
+    netmirror_base_url: { baseUrl: "https://net89.cc", ts: Date.now() },
+  });
+  let webViewCalls = 0;
+  let postCalls = 0;
+
+  const ctx = {
+    cheerio,
+    kvStore,
+    openWebView: async () => {
+      webViewCalls += 1;
+      throw new Error("WAF_DIALOG_CANCELLED");
+    },
+    axios: {
+      get: async () => ({
+        status: 403,
+        headers: { server: "cloudflare", "cf-mitigated": "challenge" },
+        data: "<title>Just a moment...</title>",
+      }),
+      post: async () => {
+        postCalls += 1;
+        return { status: 200, data: {} };
+      },
+    },
+  };
+
+  const trays = await getCachedHomeTrays(ctx, "");
+  assert.equal(trays.length, 0);
+  assert.deepEqual(Array.from(trays), []);
+  assert.equal(webViewCalls, 1);
+  assert.equal(postCalls, 0);
+});
+
+test("Cross-origin 301 redirect auto-healing updates cached baseUrl and replays GET/POST directly against the new origin", async () => {
+  const { netMirrorRequest, getNetMirrorBaseUrl } = loadNetMirror();
+  const kvStore = createKvStore({
+    netmirror_base_url: { baseUrl: "https://net52.cc", ts: Date.now() },
+  });
+  const requests = [];
+
+  const ctx = {
+    kvStore,
+    axios: {
+      get: async (url, config = {}) => {
+        requests.push({ method: "GET", url, headers: config.headers || {} });
+        if (url.startsWith("https://net52.cc/")) {
+          return {
+            status: 200,
+            headers: {},
+            request: { res: { responseUrl: "https://net89.cc/mobile/search.php?s=from&t=1" } },
+            data: "<html>redirected</html>",
+          };
+        }
+        assert.equal(url, "https://net89.cc/mobile/search.php?s=from&t=1");
+        assert.match(config.headers.Cookie, /ott=nf/);
+        assert.match(config.headers.Cookie, new RegExp(`t_hash_t=${VALID_TOKEN}`));
+        assert.equal(config.headers.Origin, "https://net89.cc");
+        assert.equal(config.headers.Referer, "https://net89.cc/mobile/home?app=1");
+        return {
+          status: 200,
+          headers: {},
+          data: { searchResult: [{ id: "81446288", t: "From" }] },
+        };
+      },
+      post: async (url, body, config = {}) => {
+        requests.push({ method: "POST", url, body, headers: config.headers || {} });
+        if (url.startsWith("https://net89.cc/")) {
+          return {
+            status: 200,
+            headers: {},
+            request: { res: { responseUrl: "https://net90.cc/play.php" } },
+            data: {},
+          };
+        }
+        assert.equal(url, "https://net90.cc/play.php");
+        assert.equal(body, "id=81446288");
+        assert.match(config.headers.Cookie, /ott=pv/);
+        return {
+          status: 200,
+          headers: {},
+          data: { h: "hash_ok" },
+        };
+      },
+    },
+  };
+
+  const getResult = await netMirrorRequest(ctx, {
+    method: "get",
+    baseUrl: "https://net52.cc",
+    path: "/mobile/search.php?s=from&t=1",
+    cookieStr: `t_hash_t=${VALID_TOKEN}; hd=on; ott=nf`,
+    extraHeaders: { Referer: "https://net52.cc/mobile/home?app=1" },
+  });
+  assert.equal(getResult.baseUrl, "https://net89.cc");
+  assert.equal(getResult.response.data.searchResult[0].id, "81446288");
+  assert.equal(await getNetMirrorBaseUrl(ctx), "https://net89.cc");
+
+  const postResult = await netMirrorRequest(ctx, {
+    method: "post",
+    baseUrl: "https://net89.cc",
+    path: "/play.php",
+    data: "id=81446288",
+    cookieStr: `t_hash_t=${VALID_TOKEN}; hd=on; ott=pv`,
+  });
+  assert.equal(postResult.baseUrl, "https://net90.cc");
+  assert.equal(postResult.response.data.h, "hash_ok");
+  assert.equal(await getNetMirrorBaseUrl(ctx), "https://net90.cc");
+  assert.equal(requests.length, 4);
+});
+
+test("netMirrorGetStream avoids net77.cc and includes shared jar cf_clearance + t_hash_t in Stream.headers for sibling mirrors", async () => {
+  const { netMirrorGetStream } = loadNetMirror();
+  const kvStore = createKvStore({
+    netmirror_base_url: { baseUrl: "https://net89.cc", ts: Date.now() },
+    t_hash_t: VALID_TOKEN,
+    t_hash_t_data: { token: VALID_TOKEN, ts: Date.now() },
+  });
+  const requestedUrls = [];
+
+  const ctx = {
+    kvStore,
+    getCookies: async (url) => {
+      assert.equal(url, "https://net89.cc");
+      return { t_hash_t: VALID_TOKEN, cf_clearance: "cf_shared_jar" };
+    },
+    axios: {
+      get: async (url) => {
+        requestedUrls.push(`GET ${url}`);
+        assert.ok(!url.includes("net77.cc"), `Unexpected legacy host call: ${url}`);
+        if (url.includes("/mobile/pv/playlist.php") || url.includes("/mobile/playlist.php")) {
+          return { status: 200, headers: {}, data: { sources: [] } };
+        }
+        if (url.startsWith("https://net89.cc/playlist.php")) {
+          return {
+            status: 200,
+            headers: {},
+            data: [
+              {
+                sources: [
+                  {
+                    file: "https://cdn.example/pv/master.m3u8",
+                    label: "Full HD",
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        if (url === "https://cdn.example/pv/master.m3u8") {
+          return { status: 200, headers: {}, data: "#EXTM3U\n" };
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      },
+      post: async (url, body) => {
+        requestedUrls.push(`POST ${url}`);
+        assert.equal(url, "https://net89.cc/play.php");
+        assert.equal(body, "id=pv999");
+        return { status: 200, headers: {}, data: { h: "sec_hash" } };
+      },
+    },
+  };
+
+  const streams = await netMirrorGetStream({
+    id: "pv999|pv|Fallout",
+    prefix: "pv",
+    providerContext: ctx,
+  });
+
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].link, "https://cdn.example/pv/master.m3u8");
+  assert.equal(streams[0].server, "Prime Video Full HD");
+  assert.equal(streams[0].headers.Origin, "https://net89.cc");
+  assert.match(streams[0].headers.Cookie, /cf_clearance=cf_shared_jar/);
+  assert.match(streams[0].headers.Cookie, new RegExp(`t_hash_t=${VALID_TOKEN}`));
+  assert.match(streams[0].headers.Cookie, /ott=pv/);
+  assert.ok(requestedUrls.some((u) => u === "POST https://net89.cc/play.php"));
+  assert.ok(!requestedUrls.some((u) => u.includes("net77.cc")));
 });

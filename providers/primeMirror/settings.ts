@@ -19,8 +19,9 @@ export const getSettingsSchema = async function ({
       key: "baseUrlOverride",
       type: "text",
       label: "Custom Mirror Domain",
-      description: "Custom NetMirror mirror domain (default: https://net52.cc)",
-      placeholder: "https://net52.cc",
+      description:
+        "Optional: Custom NetMirror mirror domain (leave blank to auto-detect; fallback: https://net89.cc)",
+      placeholder: "https://net89.cc",
       defaultValue: "",
     },
   ];
