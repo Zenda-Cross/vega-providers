@@ -1,6 +1,7 @@
 import { Post, ProviderContext } from "../types";
 import {
   bridgeCatalogs,
+  catalogTitle,
   getBridge,
   getJson,
   hiddenCatalogs,
@@ -230,16 +231,17 @@ export const getSearchPosts = async function ({
   const hidden = new Set(await hiddenCatalogs(providerContext));
   const catalogs = list.filter(item => !hidden.has(makeRef(item.type, item.id)));
   const results = await mapLimit(catalogs, 6, async item => {
+    const source = catalogTitle(item.name);
     try {
       const metas = await searchCatalog(providerContext, item.type, item.id, query, signal);
-      return metas.map(meta => ({ meta, type: item.type }));
+      return metas.map(meta => ({ meta, type: item.type, source }));
     } catch {
       return [];
     }
   });
   const known = await readTitles(providerContext);
   const seen = new Set<string>();
-  const found: { meta: any; type: string; title: string; poster: string }[] = [];
+  const found: { meta: any; type: string; title: string; poster: string; source: string }[] = [];
   const lists = results.map(list => list || []);
   const longest = lists.reduce((max, list) => Math.max(max, list.length), 0);
   // Round-robin the catalogs so one big plugin cannot crowd out the rest.
@@ -255,6 +257,7 @@ export const getSearchPosts = async function ({
         type: entry.type,
         title: !isBlankTitle(entry.meta.name) ? String(entry.meta.name) : hit?.n || "",
         poster: String(entry.meta.poster || entry.meta.background || hit?.p || ""),
+        source: entry.source,
       });
     }
   }
@@ -279,7 +282,7 @@ export const getSearchPosts = async function ({
     if (!title) continue;
     remembered.push({ id: entry.meta.id, title, poster: entry.poster });
     posts.push({
-      title,
+      title: entry.source ? `${title} [${entry.source}]` : title,
       link: makeRef(entry.type, entry.meta.id),
       image: entry.poster,
       ...(entry.type === "tv" ? { tag: "LIVE", aspectRatio: 16 / 9 } : {}),
