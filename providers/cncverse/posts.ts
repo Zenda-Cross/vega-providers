@@ -280,12 +280,19 @@ export const getSearchPosts = async function ({
   for (const entry of ordered) {
     const title = entry.title.trim();
     if (!title) continue;
+    const tag =
+      entry.type === "tv"
+        ? entry.source
+          ? `LIVE · ${entry.source}`
+          : "LIVE"
+        : entry.source || undefined;
     remembered.push({ id: entry.meta.id, title, poster: entry.poster });
     posts.push({
-      title: entry.source ? `${title} [${entry.source}]` : title,
+      title,
       link: makeRef(entry.type, entry.meta.id),
       image: entry.poster,
-      ...(entry.type === "tv" ? { tag: "LIVE", aspectRatio: 16 / 9 } : {}),
+      ...(tag ? { tag } : {}),
+      ...(entry.type === "tv" ? { aspectRatio: 16 / 9 } : {}),
     });
   }
   if (remembered.length) await rememberTitles(providerContext, remembered);
