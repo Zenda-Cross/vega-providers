@@ -1,74 +1,118 @@
-// getStream.ts
 import { Stream, ProviderContext } from "../types";
 import { abyssExtractor } from "../extractors/abbasy";
+import { resolveFlixCloudMkv } from "../extractors/flixcloud";
 import { zypterExtractor } from "../extractors/zypter";
+import {
+  buildHtmlHeaders,
+  buildJsonHeaders,
+  decodeNextFlightText,
+  extractJsonArrayAfter,
+  getOrigin,
+  getUserAgent,
+  resolveAbsoluteUrl,
+  resolveAnimeSaltBaseUrl,
+} from "./shared";
 
-function makeAbsolute(url: string, base: string): string {
-  if (!url) return "";
-  if (url.startsWith("http://") || url.startsWith("https://")) return url;
-  const b = new URL(base);
-  if (url.startsWith("/")) return `${b.protocol}//${b.host}${url}`;
-  return `${b.protocol}//${b.host}/${url}`;
-}
+const BASE64_CHARS =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-// ---- Base64 decoder that works in RN and Node ----
 function decodeBase64(input: string): string {
-  try {
-    // React Native / browser
-    if (typeof atob === "function") {
-      const binary = atob(input);
-      // convert binary string → UTF-8
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-      return new TextDecoder().decode(bytes);
+  const clean = String(input || "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .replace(/=+$/, "")
+    .replace(/[^A-Za-z0-9+/]/g, "");
+  let buffer = 0;
+  let bits = 0;
+  const bytes: number[] = [];
+  for (let i = 0; i < clean.length; i++) {
+    const idx = BASE64_CHARS.indexOf(clean[i]);
+    if (idx < 0) continue;
+    buffer = (buffer << 6) | idx;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buffer >> bits) & 0xff);
     }
-  } catch {
-    /* ignore */
   }
-  try {
-    // Node fallback
-    // @ts-ignore
-    return Buffer.from(input, "base64").toString("utf-8");
-  } catch {
-    return "";
+  let out = "";
+  let i = 0;
+  while (i < bytes.length) {
+    const b0 = bytes[i++];
+    if (b0 < 0x80) {
+      out += String.fromCharCode(b0);
+    } else if ((b0 & 0xe0) === 0xc0 && i < bytes.length) {
+      const b1 = bytes[i++];
+      out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+    } else if ((b0 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
+      const b1 = bytes[i++];
+      const b2 = bytes[i++];
+      out += String.fromCharCode(
+        ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f),
+      );
+    } else if ((b0 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
+      const b1 = bytes[i++];
+      const b2 = bytes[i++];
+      const b3 = bytes[i++];
+      const cp =
+        (((b0 & 0x07) << 18) |
+          ((b1 & 0x3f) << 12) |
+          ((b2 & 0x3f) << 6) |
+          (b3 & 0x3f)) -
+        0x10000;
+      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+    }
   }
+  return out;
 }
 
-// Domains that serve the Zypter-style `/video/<hash>` player
 const ZYPTER_HOSTS = ["zephyrix.org", "zephyr", "ravok.buzz", "ravok"];
-
-// Domains / paths that serve the Abyss/Plyr player
 const ABYSS_MARKERS = [
   "abyssplayer",
   "abysssplayer",
   "dub-player",
-  "/plyr/player.php", // animesalt wrapper page
+  "/plyr/player.php",
 ];
 
 const isZypterUrl = (u: string) => ZYPTER_HOSTS.some((h) => u.includes(h));
 const isAbyssUrl = (u: string) => ABYSS_MARKERS.some((m) => u.includes(m));
 const isPlyrWrapper = (u: string) => u.includes("player.php?data=");
 
-// =====================================================================
-// 🎧 plyrWrapperExtractor
-// Fetches an animesalt `player.php?data=...` wrapper page and extracts
-// every language link (Hindi / English / Japanese) then runs
-// abyssExtractor on each of them in parallel.
-// =====================================================================
+function extractDataParam(playerUrl: string): string | null {
+  try {
+    const u = new URL(playerUrl);
+    const direct = u.searchParams.get("data");
+    if (direct) return direct;
+    const wrapped = u.searchParams.get("url");
+    if (wrapped) {
+      const inner = new URL(wrapped);
+      const innerData = inner.searchParams.get("data");
+      if (innerData) return innerData;
+    }
+  } catch {}
+  const match = playerUrl.match(/[?&]data=([^&#]+)/);
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return match[1];
+    }
+  }
+  return null;
+}
+
 async function plyrWrapperExtractor(
   playerUrl: string,
   signal: AbortSignal,
   axios: any,
   cheerio: any,
   headers: any,
-  providerContext: ProviderContext
+  providerContext: ProviderContext,
 ): Promise<Stream[]> {
   const options: { language: string; link: string }[] = [];
 
-  // -------- 1. Try decoding the ?data= param directly --------
   try {
-    const u = new URL(playerUrl);
-    const data = u.searchParams.get("data");
+    const data = extractDataParam(playerUrl);
     if (data) {
       const decoded = decodeBase64(data);
       if (decoded) {
@@ -89,7 +133,6 @@ async function plyrWrapperExtractor(
     console.log("plyrWrapperExtractor: data decode failed", e);
   }
 
-  // -------- 2. Fallback: scrape the wrapper HTML --------
   if (options.length === 0) {
     try {
       const res = await axios.get(playerUrl, { headers, signal, timeout: 8000 });
@@ -105,17 +148,8 @@ async function plyrWrapperExtractor(
     }
   }
 
-  if (options.length === 0) {
-    console.log("plyrWrapperExtractor: no audio options found");
-    return [];
-  }
+  if (options.length === 0) return [];
 
-  console.log(
-    `plyrWrapperExtractor: found ${options.length} audio options →`,
-    options.map((o) => o.language || o.link)
-  );
-
-  // -------- 3. Run abyssExtractor on each language link in parallel --------
   const results = await Promise.allSettled(
     options.map((opt) =>
       abyssExtractor(
@@ -124,16 +158,14 @@ async function plyrWrapperExtractor(
         axios,
         cheerio,
         headers,
-        providerContext
+        providerContext,
       ).then((streams) =>
         streams.map((s) => ({
           ...s,
-          // Prefix the server name with the language so the user
-          // can tell the tracks apart in the picker
           server: opt.language ? `${opt.language} • ${s.server}` : s.server,
-        }))
-      )
-    )
+        })),
+      ),
+    ),
   );
 
   const merged: Stream[] = [];
@@ -143,21 +175,228 @@ async function plyrWrapperExtractor(
     }
   }
 
-  // Deduplicate by link
   const seen = new Set<string>();
-  const unique = merged.filter((s) => {
+  return merged.filter((s) => {
     if (!s.link || seen.has(s.link)) return false;
     seen.add(s.link);
     return true;
   });
-
-  console.log(`plyrWrapperExtractor: ${unique.length} total streams`);
-  return unique;
 }
 
-// =====================================================================
-// 📄 getEpisodeStreams  (used for /episode/ and /movies/ pages)
-// =====================================================================
+function parseAnimeSaltTarget(
+  url: string,
+  defaultBaseUrl: string,
+): { origin: string; animeId: string; episode: number } | null {
+  const fullUrl = resolveAbsoluteUrl(url, defaultBaseUrl);
+  const origin = getOrigin(fullUrl, defaultBaseUrl);
+  const epMatch = fullUrl.match(/\/episode\/(\d+)x(\d+)/i);
+  if (epMatch) {
+    return {
+      origin,
+      animeId: epMatch[1],
+      episode: parseInt(epMatch[2], 10) || 1,
+    };
+  }
+  const movieMatch = fullUrl.match(/\/movies?\/(\d+)/i);
+  if (movieMatch) {
+    return {
+      origin,
+      animeId: movieMatch[1],
+      episode: 1,
+    };
+  }
+  return null;
+}
+
+function extractServersFromHtml(html: string): any[] {
+  const flightText = decodeNextFlightText(html);
+  if (!flightText) return [];
+  for (const marker of ['"initialStreamServers":[', '"fallbackServers":[']) {
+    const idx = flightText.indexOf(marker);
+    if (idx < 0) continue;
+    const arr = extractJsonArrayAfter(
+      flightText,
+      idx + marker.length - 1,
+    );
+    if (arr && arr.length > 0) return arr;
+  }
+  return [];
+}
+
+function formatServerLabel(serverObj: any, fallbackName: string): string {
+  const baseName = String(serverObj?.server || fallbackName || "Stream").trim();
+  const langs = Array.isArray(serverObj?.languages)
+    ? serverObj.languages.filter((l: unknown) => typeof l === "string" && l.trim())
+    : [];
+  if (langs.length > 0) {
+    return `${baseName} (${langs.join("/")})`;
+  }
+  const type = typeof serverObj?.type === "string" ? serverObj.type.trim() : "";
+  if (type) {
+    return `${baseName} (${type.toUpperCase()})`;
+  }
+  return baseName;
+}
+
+function formatFlixCloudAudioSuffix(types: Set<string>): string {
+  const hasSub = types.has("sub");
+  const hasDub = types.has("dub");
+  if (hasSub && hasDub) return " (Dual Audio)";
+  if (hasDub) return " (Dub)";
+  if (hasSub) return " (Sub)";
+  return "";
+}
+
+async function extractNextJsServers(
+  url: string,
+  target: { origin: string; animeId: string; episode: number },
+  signal: AbortSignal,
+  providerContext: ProviderContext,
+): Promise<Stream[]> {
+  const { axios, cheerio } = providerContext;
+  const cleanHeaders = {
+    "User-Agent": getUserAgent(providerContext),
+    Accept: "*/*",
+    Referer: `${target.origin}/`,
+  };
+
+  let servers: any[] = [];
+  try {
+    const apiRes = await axios.get(
+      `${target.origin}/api/servers?id=${encodeURIComponent(target.animeId)}&ep=${encodeURIComponent(String(target.episode))}`,
+      {
+        headers: buildJsonHeaders(target.origin, providerContext),
+        signal,
+        timeout: 12000,
+        validateStatus: () => true,
+      },
+    );
+    if (apiRes?.status === 200 && Array.isArray(apiRes?.data?.servers)) {
+      servers = apiRes.data.servers;
+    }
+  } catch {}
+
+  if (servers.length === 0) {
+    try {
+      const pageRes = await axios.get(resolveAbsoluteUrl(url, target.origin), {
+        headers: buildHtmlHeaders(target.origin, providerContext),
+        signal,
+        timeout: 12000,
+        validateStatus: () => true,
+      });
+      if (pageRes?.status === 200 && typeof pageRes.data === "string") {
+        servers = extractServersFromHtml(pageRes.data);
+      }
+    } catch {}
+  }
+
+  if (servers.length === 0) return [];
+
+  const flixCloudTargets = new Map<string, Set<string>>();
+  const otherTasks: Promise<Stream[]>[] = [];
+
+  const queueNonFlixServer = (serverObj: any, candidateUrl: string) => {
+    if (!candidateUrl) return;
+    if (isZypterUrl(candidateUrl)) {
+      otherTasks.push(
+        zypterExtractor(
+          candidateUrl,
+          signal,
+          axios,
+          cheerio,
+          cleanHeaders,
+          providerContext,
+        ).then((streams) =>
+          streams.map((s) => ({
+            ...s,
+            server:
+              s.server === "ZephyrFlick"
+                ? formatServerLabel(serverObj, "Multi-Audio")
+                : s.server,
+          })),
+        ),
+      );
+    } else if (isPlyrWrapper(candidateUrl)) {
+      otherTasks.push(
+        plyrWrapperExtractor(
+          candidateUrl,
+          signal,
+          axios,
+          cheerio,
+          cleanHeaders,
+          providerContext,
+        ),
+      );
+    } else if (isAbyssUrl(candidateUrl)) {
+      otherTasks.push(
+        abyssExtractor(
+          candidateUrl,
+          signal,
+          axios,
+          cheerio,
+          cleanHeaders,
+          providerContext,
+        ),
+      );
+    }
+  };
+
+  for (const s of servers) {
+    const serverUrl = typeof s?.url === "string" ? s.url.trim() : "";
+    const flixMatch = serverUrl.match(/flixcloud\.cc\/(?:e|d)\/([A-Za-z0-9_-]+)/i);
+    if (flixMatch?.[1]) {
+      const code = flixMatch[1];
+      if (!flixCloudTargets.has(code)) flixCloudTargets.set(code, new Set());
+      const audioType = typeof s?.type === "string" ? s.type.toLowerCase().trim() : "";
+      if (audioType) flixCloudTargets.get(code)!.add(audioType);
+      continue;
+    }
+
+    if (Array.isArray(s?.tracks) && s.tracks.length > 0) {
+      for (const track of s.tracks) {
+        const trackUrl = typeof track?.link === "string" ? track.link.trim() : "";
+        if (!trackUrl) continue;
+        const lang = typeof track?.language === "string" ? track.language.trim() : "";
+        queueNonFlixServer(
+          { ...s, server: lang ? `${s.server || "Stream"} (${lang})` : s.server },
+          trackUrl,
+        );
+      }
+      continue;
+    }
+
+    queueNonFlixServer(s, serverUrl);
+  }
+
+  for (const [fileCode, types] of flixCloudTargets.entries()) {
+    otherTasks.push(
+      resolveFlixCloudMkv(fileCode, { providerContext, signal }).then((mkv) => [
+        {
+          server: `FlixCloud MKV${mkv.sizeHuman ? ` (${mkv.sizeHuman})` : ""}${formatFlixCloudAudioSuffix(types)}`,
+          link: mkv.url,
+          type: "mkv",
+          ...(mkv.quality ? { quality: mkv.quality } : {}),
+          ...(mkv.sizeHuman ? { tag: mkv.sizeHuman } : {}),
+        },
+      ]),
+    );
+  }
+
+  const settled = await Promise.allSettled(otherTasks);
+  const merged: Stream[] = [];
+  const seenLinks = new Set<string>();
+  for (const result of settled) {
+    if (result.status !== "fulfilled" || !Array.isArray(result.value)) continue;
+    for (const stream of result.value) {
+      if (!stream?.link || seenLinks.has(stream.link)) continue;
+      seenLinks.add(stream.link);
+      merged.push(stream);
+    }
+  }
+
+  return merged;
+}
+
 const getEpisodeStreams = async function ({
   url,
   providerContext,
@@ -166,7 +405,6 @@ const getEpisodeStreams = async function ({
   providerContext: ProviderContext;
 }): Promise<Stream[]> {
   const { axios, cheerio, commonHeaders: headers } = providerContext;
-  const t0 = Date.now();
 
   try {
     const res = await axios.get(url, { headers, timeout: 8000 });
@@ -177,7 +415,7 @@ const getEpisodeStreams = async function ({
       $(sel).each((_: any, el: any) => {
         const src = $(el).attr("data-src") || $(el).attr("src") || "";
         if (src) {
-          const abs = makeAbsolute(src, url);
+          const abs = resolveAbsoluteUrl(src, url);
           if (!iframeUrls.includes(abs)) {
             iframeUrls.push(abs);
           }
@@ -185,20 +423,16 @@ const getEpisodeStreams = async function ({
       });
     };
 
-    // Primary selectors for AnimeSalt
     pick(".video-box iframe");
     pick("#responsiveIframe");
     pick("section.video iframe");
     pick(".video-content iframe");
-
-    // Toro/WordPress theme legacy selectors
     pick("#options-0 iframe");
     pick("#options-1 iframe");
     pick(".video-player iframe");
     pick("#aa-options iframe");
     pick("aside.video-player iframe");
 
-    // Generic fallback for any iframe (ignoring ad networks)
     if (iframeUrls.length === 0) {
       $("iframe").each((_: any, el: any) => {
         const src = $(el).attr("data-src") || $(el).attr("src") || "";
@@ -206,19 +440,15 @@ const getEpisodeStreams = async function ({
           src &&
           !/google|doubleclick|highrevenueformat|adservice|disqus|llvpn/i.test(src)
         ) {
-          const abs = makeAbsolute(src, url);
+          const abs = resolveAbsoluteUrl(src, url);
           if (!iframeUrls.includes(abs)) iframeUrls.push(abs);
         }
       });
     }
 
-    if (!iframeUrls.length) {
-      return [];
-    }
+    if (!iframeUrls.length) return [];
 
     const signal = new AbortController().signal;
-
-    // Fire everything in parallel
     const results = await Promise.allSettled(
       iframeUrls.map((u) => {
         if (isPlyrWrapper(u)) {
@@ -228,7 +458,7 @@ const getEpisodeStreams = async function ({
             axios,
             cheerio,
             headers,
-            providerContext
+            providerContext,
           );
         }
         if (isZypterUrl(u)) {
@@ -238,7 +468,7 @@ const getEpisodeStreams = async function ({
             axios,
             cheerio,
             headers,
-            providerContext
+            providerContext,
           );
         }
         return abyssExtractor(
@@ -247,9 +477,9 @@ const getEpisodeStreams = async function ({
           axios,
           cheerio,
           headers,
-          providerContext
+          providerContext,
         );
-      })
+      }),
     );
 
     const merged: Stream[] = [];
@@ -259,53 +489,46 @@ const getEpisodeStreams = async function ({
       }
     }
 
-    console.log(`[episode] ${merged.length} streams in ${Date.now() - t0}ms`);
-    if (!merged.length) {
-      if (
-        iframeUrls.length > 0 &&
-        !iframeUrls[0].includes("/episode/") &&
-        !iframeUrls[0].includes("/movies/")
-      ) {
-        return [
-          {
-            server: "AnimeSalt (Embed)",
-            link: iframeUrls[0],
-            type: "iframe",
-            headers: {},
-            subtitles: [],
-          },
-        ];
-      }
-      return [];
-    }
+    if (!merged.length) return [];
 
-    const mapped = merged.map((s) => ({
+    return merged.map((s) => ({
       ...s,
       server: s.server === "ZephyrFlick" ? "HLS (Multi-Audio)" : s.server,
     }));
-    return mapped;
   } catch (err: any) {
     console.error("[episode] error:", err?.message || err);
     return [];
   }
 };
 
-// =====================================================================
-// 🚀 getStream
-// =====================================================================
 export const getStream = async function ({
   link: url,
+  signal,
   providerContext,
 }: {
   link: string;
   type: string;
+  signal?: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Stream[]> {
   console.log("[getStream]", url);
   const { axios, cheerio, commonHeaders: headers } = providerContext;
-  const signal = new AbortController().signal;
+  const activeSignal = signal || new AbortController().signal;
 
-  // 1. Series episodes AND movie pages → scrape iframes
+  const defaultBaseUrl = await resolveAnimeSaltBaseUrl();
+  const target = parseAnimeSaltTarget(url, defaultBaseUrl);
+  if (target) {
+    const nextStreams = await extractNextJsServers(
+      url,
+      target,
+      activeSignal,
+      providerContext,
+    );
+    if (nextStreams.length > 0) {
+      return nextStreams;
+    }
+  }
+
   if (
     url.includes("/episode/") ||
     url.includes("/movies/") ||
@@ -314,28 +537,45 @@ export const getStream = async function ({
     return getEpisodeStreams({ url, providerContext });
   }
 
-  // 2. Animesalt wrapper page  →  decode ?data= and extract from every audio link
   if (isPlyrWrapper(url)) {
     return plyrWrapperExtractor(
       url,
-      signal,
+      activeSignal,
       axios,
       cheerio,
       headers,
-      providerContext
+      providerContext,
     );
   }
 
-  // 3. Direct Zypter-style player
   if (isZypterUrl(url)) {
-    return zypterExtractor(url, signal, axios, cheerio, headers, providerContext);
+    return zypterExtractor(
+      url,
+      activeSignal,
+      axios,
+      cheerio,
+      headers,
+      providerContext,
+    );
   }
 
-  // 4. Direct Abyss/Plyr player
   if (isAbyssUrl(url)) {
-    return abyssExtractor(url, signal, axios, cheerio, headers, providerContext);
+    return abyssExtractor(
+      url,
+      activeSignal,
+      axios,
+      cheerio,
+      headers,
+      providerContext,
+    );
   }
 
-  // 5. Default — Zypter first
-  return zypterExtractor(url, signal, axios, cheerio, headers, providerContext);
+  return zypterExtractor(
+    url,
+    activeSignal,
+    axios,
+    cheerio,
+    headers,
+    providerContext,
+  );
 };

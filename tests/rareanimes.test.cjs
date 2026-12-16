@@ -62,3 +62,33 @@ test('HubCloud can solve a 403 and apply RareAnimes download preferences', async
   assert.equal(streams[0].server, 'CF Worker');
   assert.ok(keys.includes('rareanimes_preferredDownloadServer'));
 });
+
+test('getMeta parses animetoonhindi zipper episode links across multiple languages', async () => {
+  const {getMeta} = load('providers/rareanimes/meta.ts');
+  const html = `
+    <h1 class="entry-title">Naruto Shippuden Season 18</h1>
+    <div class="entry-content">
+      <p>Season: 18</p>
+      <p>Episode 01 (373) – Team 7 Assemble!</p>
+      <p><span>Hindi </span>– [<a href="https://animetoonhindi.com/zipper/?url=hindi1">WatchMultQuality</a>] [<a href="https://animetoonhindi.com/zipper/?url=hindi2">HubCloud</a>]</p>
+      <p><span>Tamil </span>– [<a href="https://animetoonhindi.com/zipper/?url=tamil1">HubCloud</a>]</p>
+      <p><span><span>Malayalam</span> </span>– [<a href="https://animetoonhindi.com/zipper/?url=mal1">HubCloud</a>]</p>
+      <p><span><span>Episode 01 (373) – Untouched (Multi Audio) –</span> </span>[<a href="https://animetoonhindi.com/zipper/?url=multi1">HubCloud</a>]</p>
+    </div>`;
+  const providerContext = {
+    cheerio,
+    axios: {get: async () => ({data: html})},
+  };
+  const meta = await getMeta({link: '/naruto-s18/', providerContext});
+  assert.equal(meta.type, 'series');
+  assert.deepEqual(Array.from(meta.linkList, l => l.title), [
+    'Season 18 · Hindi',
+    'Season 18 · Tamil',
+    'Season 18 · Malayalam',
+    'Season 18 · Multi-Audio',
+  ]);
+  assert.equal(meta.linkList[0].directLinks[0].title, 'Episode 1 – Team 7 Assemble!');
+  assert.equal(meta.linkList[0].directLinks[0].link, 'https://animetoonhindi.com/zipper/?url=hindi2');
+  assert.equal(meta.linkList[2].directLinks[0].link, 'https://animetoonhindi.com/zipper/?url=mal1');
+  assert.equal(meta.linkList[3].directLinks[0].link, 'https://animetoonhindi.com/zipper/?url=multi1');
+});

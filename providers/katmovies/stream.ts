@@ -37,6 +37,11 @@ async function getWithWAF(
   }
 }
 
+function normalizeHubCloudBase(base?: string): string {
+  const raw = (base || "").trim() || "https://hubcloud.mov/drive/";
+  return raw.replace(/hubcloud\.(?:foo|cx|ist)/i, "hubcloud.mov");
+}
+
 function parseSvelteData(html: string): any {
   const match = html.match(/resolve\(\{\s*id:\s*\d+,\s*data:/);
   if (!match || match.index === undefined) return null;
@@ -80,7 +85,7 @@ async function extractKmhdLink(
 
     const hubId = uploadLinks?.hubdrive_res;
     if (hubId && hubId !== "None") {
-      const hubBase = linksMeta?.hubdrive_res?.link || "https://hubcloud.cx/drive/";
+      const hubBase = normalizeHubCloudBase(linksMeta?.hubdrive_res?.link);
       return hubBase + hubId;
     }
     const gdId = uploadLinks?.gdflix_res;
@@ -93,8 +98,8 @@ async function extractKmhdLink(
     if (hubMatch && hubMatch !== "None") {
       const hubLinkMatch = pageData.match(
         /hubdrive_res\s*:\s*{[^}]*?link\s*:\s*"([^"]+)"/,
-      )?.[1]?.replace("hubcloud.foo", "hubcloud.cx");
-      const base = hubLinkMatch || "https://hubcloud.cx/drive/";
+      )?.[1];
+      const base = normalizeHubCloudBase(hubLinkMatch);
       return base + hubMatch;
     }
   }
@@ -126,7 +131,7 @@ async function extractKmhdLink(
       });
       const hubId = res.data?.upload_links?.hubdrive_res;
       if (hubId && hubId !== "None") {
-        return `https://hubcloud.cx/drive/${hubId}`;
+        return `https://hubcloud.mov/drive/${hubId}`;
       }
       const gdId = res.data?.upload_links?.gdflix_res;
       if (gdId && gdId !== "None") {

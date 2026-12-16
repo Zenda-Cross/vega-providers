@@ -48,6 +48,7 @@ function isZipperUrl(url: string): boolean {
     const host = new URL(url).hostname;
     return (
       host.includes("codedew.com") ||
+      host.includes("animetoonhindi.com") ||
       url.includes("/zipper") ||
       url.includes("ad_done")
     );
@@ -187,11 +188,11 @@ export async function getStream({
         break;
       }
 
-      // ★ Still a zipper page — wait for its 5-second timer, then continue
+      // ★ Still a zipper page — wait briefly before the next hop, then continue
       console.log(
-        `[RareAnimes] Hop ${hop}: still a zipper URL, waiting 5.5s before next hop…`
+        `[RareAnimes] Hop ${hop}: still a zipper URL, waiting 1s before next hop…`
       );
-      await sleep(5_500, signal);
+      await sleep(1_000, signal);
 
       currentLink = nextUrl;
     }

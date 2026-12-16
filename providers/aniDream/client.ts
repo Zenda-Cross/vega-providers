@@ -48,13 +48,17 @@ export async function callServerFn<T = any>(
   const payload = encodeSeroval({ data });
   const url = `${baseUrl}/_serverFn/${fnHash}?payload=${encodeURIComponent(payload)}`;
 
+  const acceptLanguage =
+    providerContext.commonHeaders?.["Accept-Language"] ||
+    providerContext.commonHeaders?.["accept-language"];
+
   const res = await providerContext.axios.get(url, {
     headers: {
-      ...(providerContext.commonHeaders || {}),
       Origin: baseUrl,
       Referer: referer || `${baseUrl}/`,
       "x-tsr-serverFn": "true",
       Accept: "application/json",
+      ...(acceptLanguage ? { "Accept-Language": acceptLanguage } : {}),
       "User-Agent":
         providerContext.commonHeaders?.["User-Agent"] ||
         providerContext.commonHeaders?.["user-agent"] ||

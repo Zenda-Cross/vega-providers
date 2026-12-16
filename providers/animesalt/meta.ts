@@ -1,17 +1,12 @@
 import { Info, ProviderContext } from "../types";
-
-const headers = {
-  Accept:
-    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,signed-exchange;v=b3;q=0.7",
-  "Cache-Control": "no-store",
-  "Accept-Language": "en-US,en;q=0.9",
-  DNT: "1",
-  Cookie:
-    "xla=s4t; _ga=GA1.1.1081149560.1756378968; _ga_BLZGKYN5PF=GS2.1.s1756378968$o1$g1$t1756378984$j44$l0$h0",
-  "Upgrade-Insecure-Requests": "1",
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-};
+import {
+  buildHtmlHeaders,
+  extractSeriesEpisodesFromHtml,
+  getOrigin,
+  resolveAbsoluteUrl,
+  resolveAnimeSaltBaseUrl,
+  unwrapImageUrl,
+} from "./shared";
 
 export const getMeta = async function ({
   link,
@@ -32,8 +27,21 @@ export const getMeta = async function ({
   };
 
   try {
-    const response = await axios.get(link, { headers });
-    const $ = cheerio.load(response.data);
+    const defaultBaseUrl = await resolveAnimeSaltBaseUrl();
+    let pageUrl = resolveAbsoluteUrl(link, defaultBaseUrl);
+    const origin = getOrigin(pageUrl, defaultBaseUrl);
+
+    const epPathMatch = pageUrl.match(/\/episode\/(\d+)x\d+/i);
+    if (epPathMatch?.[1]) {
+      pageUrl = `${origin}/series/${epPathMatch[1]}`;
+    }
+
+    const response = await axios.get(pageUrl, {
+      headers: buildHtmlHeaders(origin, providerContext),
+      timeout: 15000,
+    });
+    const html = typeof response.data === "string" ? response.data : "";
+    const $ = cheerio.load(html);
 
     const result: Info = {
       title: "",
@@ -44,86 +52,91 @@ export const getMeta = async function ({
       linkList: [],
     };
 
-    // --- Title ---
+    const rawOgTitle = ($("meta[property='og:title']").attr("content") || "")
+      .replace(/^Watch\s+/i, "")
+      .replace(/\s+Free\s+in\s+.*$/i, "")
+      .replace(/\s*[-–|]\s*AnimeSalt\s*$/i, "")
+      .trim();
+
     result.title =
+      $("h1").first().text().trim() ||
       $(".dfxb.alg-cr .entry-title").text().trim() ||
       $("h1.entry-title").first().text().trim() ||
       $("h1.post-title").first().text().trim() ||
+      rawOgTitle ||
       $("title").text().trim();
 
-    // --- Poster image ---
-    let image =
+    const rawImage =
+      $("meta[property='og:image']").attr("content") ||
       $(".dfxb.alg-cr img[alt]").attr("src") ||
       $("figure img").first().attr("src") ||
       "";
-    if (image.startsWith("//")) image = "https:" + image;
-    result.image = image;
+    result.image = unwrapImageUrl(rawImage, origin);
 
-    // --- Synopsis ---
+    let nextSynopsis = "";
+    $("p").each((_: number, el: any) => {
+      const text = $(el).text().trim();
+      if (text.length > 40 && !/^AnimeSalt is the best website/i.test(text)) {
+        nextSynopsis = text;
+        return false;
+      }
+    });
     result.synopsis =
       $(".description p").text().trim() ||
-      $(".entry-content p").first().text().trim();
+      $(".entry-content p").first().text().trim() ||
+      nextSynopsis ||
+      $("meta[name='description']").attr("content")?.trim() ||
+      "";
 
-    // ------------------------------------------------------------
-    // ✅ PRIMARY: Detect movie vs series from URL path
-    // ------------------------------------------------------------
-    const isMovie = link.includes("/movies/") || link.includes("/movie/");
-
+    const isMovie = pageUrl.includes("/movies/") || pageUrl.includes("/movie/");
     if (isMovie) {
-      // ── MOVIE ──────────────────────────────────────────────────
       result.type = "movie";
       result.linkList.push({
         title: result.title || "Play Movie",
-        quality: "Movie",
-        directLinks: [{ title: "Play", link: link, type: "movie" }],
-        episodesLink: `watchanimeworld://movie?url=${encodeURIComponent(
-          link
-        )}`,
+        quality: "HD",
+        directLinks: [{ title: "Play", link: pageUrl, type: "movie" }],
       });
-
       return result;
     }
 
-    // ------------------------------------------------------------
-    // ── SERIES ─────────────────────────────────────────────────
-    // ------------------------------------------------------------
     result.type = "series";
 
+    // Next.js RSC episode data & direct /episode/<id>x<ep> links
+    const nextEpisodes = extractSeriesEpisodesFromHtml(html, $, pageUrl);
+    if (nextEpisodes.length > 0) {
+      result.linkList.push({
+        title: "Episodes",
+        quality: "HD",
+        directLinks: nextEpisodes.map((ep) => ({
+          ...ep,
+          type: "series" as const,
+        })),
+      });
+      return result;
+    }
+
+    // Legacy WordPress season markup fallback
     const seasonSet = new Set<number>();
-
-    // ✅ 1. Correct selector — season buttons wrapper
-    $(".season-buttons a.season-btn").each((_, el) => {
+    $(".season-buttons a.season-btn").each((_: number, el: any) => {
       const s = parseInt($(el).attr("data-season") || "", 10);
       if (!isNaN(s) && s > 0) seasonSet.add(s);
     });
-
-    // ✅ 2. Fallback — older markup with .choose-season
-    $(".choose-season .aa-cnt li a").each((_, el) => {
+    $(".choose-season .aa-cnt li a").each((_: number, el: any) => {
       const s = parseInt($(el).attr("data-season") || "", 10);
       if (!isNaN(s) && s > 0) seasonSet.add(s);
     });
-
-    // ✅ 3. Final fallback — parse "NxM" from the episode titles / links
-    $("#episode_by_temp .post.episodes").each((_, el) => {
+    $("#episode_by_temp .post.episodes").each((_: number, el: any) => {
       const title = $(el).find("h2.entry-title").text().trim();
       const match = title.match(/(\d+)x(\d+)/);
       if (match) seasonSet.add(parseInt(match[1], 10));
     });
 
-    $("a[href*='/episode/']").each((_, el) => {
-      const href = $(el).attr("href") || "";
-      const match = href.match(/(\d+)x(\d+)/);
-      if (match) seasonSet.add(parseInt(match[1], 10));
-    });
-
     const seasons = Array.from(seasonSet).sort((a, b) => a - b);
-
     if (seasons.length === 0) {
-      // Series page with no seasons detected — treat as a single "series" link
       result.linkList.push({
         title: result.title || "Watch",
         quality: "Series",
-        episodesLink: link,
+        episodesLink: pageUrl,
         directLinks: [],
       });
     } else {
@@ -132,7 +145,7 @@ export const getMeta = async function ({
           title: `Season ${s}`,
           quality: `S${s}`,
           episodesLink: `watchanimeworld://season?url=${encodeURIComponent(
-            link
+            pageUrl,
           )}&season=${s}`,
           directLinks: [],
         });

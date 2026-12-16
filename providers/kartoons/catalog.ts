@@ -10,10 +10,12 @@ const catalogs: Catalog[] = [
 
 // The app evaluates functional catalogs once before loading provider rows.
 // Establish the device link here so row/search/meta calls never open their own WAF.
-export const catalog = async function ({providerContext,signal}: {
-  providerContext: ProviderContext;
+export const catalog = async function (params?: {
+  providerContext?: ProviderContext;
   signal?: AbortSignal;
 }): Promise<Catalog[]> {
-  await initializeKartoons(providerContext,signal);
+  if (params?.providerContext) {
+    await initializeKartoons(params.providerContext, params.signal);
+  }
   return catalogs;
 };

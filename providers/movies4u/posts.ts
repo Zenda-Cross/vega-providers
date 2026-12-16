@@ -19,7 +19,6 @@ const defaultHeaders = {
   "sec-fetch-user": "?1",
   "upgrade-insecure-requests": "1",
   cookie: "Antiddos-systems-DH=395a53ac840ad21dff778291a3ffae36",
-  Referer: "https://movies4u.vg/category/web-series/",
 };
 
 // --- Normal catalog posts ---
@@ -92,8 +91,9 @@ async function fetchPosts({
     }
 
     const { axios, cheerio } = providerContext;
+    const requestHeaders = { ...defaultHeaders, Referer: `${baseUrl}/` };
     let res = await axios.get(url, {
-      headers: defaultHeaders,
+      headers: requestHeaders,
       signal,
       maxRedirects: 5,
     });
@@ -115,7 +115,7 @@ async function fetchPosts({
 
         // Fetch the min.js payload from the provider to safely execute slowAES
         const minJsRes = await axios.get(`${baseUrl}/min.js`, {
-          headers: defaultHeaders,
+          headers: requestHeaders,
           signal,
         });
 
@@ -139,7 +139,7 @@ async function fetchPosts({
         const decrypted = solver(c3Hex, a2Hex, b1Hex);
         const newCookie = `Antiddos-systems-DH=${decrypted}`;
         res = await axios.get(url, {
-          headers: { ...defaultHeaders, Cookie: newCookie },
+          headers: { ...requestHeaders, Cookie: newCookie },
           signal,
           maxRedirects: 5,
         });

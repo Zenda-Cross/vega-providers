@@ -1,14 +1,14 @@
 export const catalog = [
   {
     title: "Trending",
-    filter: "",
+    filter: "browse/trending",
   },
   {
     title: "Series",
-    filter: "series",
+    filter: "browse/tv",
   },
   {
     title: "Movies",
-    filter: "movies",
+    filter: "browse/movies",
   },
 ];

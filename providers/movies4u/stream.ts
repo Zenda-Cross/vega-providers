@@ -18,6 +18,37 @@ const headers = {
   "Sec-Fetch-User": "?1",
 };
 
+const FASTDL_HOST_RE = /https?:\/\/(?:[^/]*\.)?fastdl\.[a-z]+/i;
+
+async function extractFastDl(
+  targetUrl: string,
+  axios: any,
+): Promise<Stream[]> {
+  try {
+    const fastdlRes = await axios.get(targetUrl, { headers });
+    const html = typeof fastdlRes.data === "string" ? fastdlRes.data : "";
+    const reurlMatch = html.match(/var reurl = "([^"]+)";/);
+    if (reurlMatch && reurlMatch[1]) {
+      const actualLink = reurlMatch[1].replace(
+        /^https?:\/\/[^/]+\/dl\.php\?link=/i,
+        "",
+      );
+      if (actualLink) {
+        return [
+          {
+            server: "fastdl",
+            link: actualLink,
+            type: "mkv",
+          },
+        ];
+      }
+    }
+  } catch (error) {
+    console.log("fastdl error: ", error);
+  }
+  return [];
+}
+
 export async function getStream({
   link,
   type,
@@ -103,24 +134,10 @@ export async function getStream({
       }
 
       // If it's a fastdl link, extract the redirect URL
-      if (link.includes("fastdl.zip")) {
-        try {
-          const fastdlRes = await axios.get(link, { headers });
-          const reurlMatch = fastdlRes.data.match(/var reurl = "([^"]+)";/);
-          if (reurlMatch && reurlMatch[1]) {
-            const actualLink = reurlMatch[1].replace(
-              "https://fastdl.zip/dl.php?link=",
-              "",
-            );
-            streamLinks.push({
-              server: "fastdl",
-              link: actualLink,
-              type: "mkv",
-            });
-            return streamLinks;
-          }
-        } catch (error) {
-          console.log("fastdl error: ", error);
+      if (FASTDL_HOST_RE.test(link)) {
+        const fastdlStreams = await extractFastDl(link, axios);
+        if (fastdlStreams.length > 0) {
+          return fastdlStreams;
         }
       }
 
@@ -181,6 +198,13 @@ export async function getStream({
       } catch (error) {
         console.log("filepress error: ");
         // console.error(error);
+      }
+    }
+
+    if (type !== "movie" && FASTDL_HOST_RE.test(link)) {
+      const fastdlStreams = await extractFastDl(link, axios);
+      if (fastdlStreams.length > 0) {
+        return fastdlStreams;
       }
     }
 

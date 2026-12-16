@@ -62,10 +62,10 @@ type ServerDef = { re: RegExp; name: string; order: number };
 const SERVER_DEFS: ServerDef[] = [
   { re: /^hubcloud$/i, name: "HubCloud", order: 1 },
   { re: /hubcloud/i, name: "HubCloud", order: 1 },
-  { re: /^watch\s*multi\s*quality$/i, name: "Watch Multi Quality", order: 2 },
-  { re: /watch\s*multi\s*quality/i, name: "Watch Multi Quality", order: 2 },
-  { re: /^watchmulti(quality)?$/i, name: "Watch Multi Quality", order: 2 },
-  { re: /watchmulti(quality)?/i, name: "Watch Multi Quality", order: 2 },
+  { re: /^watch\s*multi?\s*quality$/i, name: "Watch Multi Quality", order: 2 },
+  { re: /watch\s*multi?\s*quality/i, name: "Watch Multi Quality", order: 2 },
+  { re: /^watchmulti?(quality)?$/i, name: "Watch Multi Quality", order: 2 },
+  { re: /watchmulti?(quality)?/i, name: "Watch Multi Quality", order: 2 },
   { re: /^watch\s*now$/i, name: "Watch Now", order: 3 },
   { re: /watch\s*now/i, name: "Watch Now", order: 3 },
   { re: /^dl\s*beta$/i, name: "DL Beta", order: 4 },
@@ -86,16 +86,15 @@ const matchServer = (anchorText: string): ServerDef | null => {
 
 type PickedLink = { name: string; href: string; order: number };
 
+const isSupportedDownloadHref = (href: string): boolean =>
+  href.includes("/zipper") || href.includes("hubcloud");
+
 function pickBestServerLink($: any, p: any): PickedLink | null {
   const candidates: PickedLink[] = [];
   p.find("a").each((_: number, a: any) => {
     const $a = $(a);
     const href: string | undefined = $a.attr("href");
-    if (!href) return;
-    if (
-      !href.includes("codedew.com/zipper") &&
-      !href.includes("hubcloud")
-    ) {
+    if (!href || !isSupportedDownloadHref(href)) {
       return;
     }
     const anchorText = $a.text().trim();
@@ -248,27 +247,50 @@ export const getMeta = async function ({
       $(".entry-content p").each((_, el) => {
         const p = $(el);
         const fullText = p.text().trim();
+        const hasDownloadLink = p
+          .find("a[href]")
+          .toArray()
+          .some((a: any) => isSupportedDownloadHref($(a).attr("href") || ""));
 
-        const epMatch = fullText.match(
-          /^Episode\s+0*(\d+)\s*(?:[–\-—:]\s*(.+?))?\s*$/i,
-        );
-        if (epMatch) {
-          currentEpisode = {
-            num: epMatch[1],
-            name: (epMatch[2] || "").trim(),
-          };
+        if (!hasDownloadLink) {
+          const epMatch = fullText.match(
+            /^Episode\s+0*(\d+)(?:\s*\([^)]*\))?\s*(?:[–\-—:]\s*(.+?))?\s*$/i,
+          );
+          if (epMatch) {
+            currentEpisode = {
+              num: epMatch[1],
+              name: (epMatch[2] || "").trim(),
+            };
+          }
           return;
         }
 
-        if (!currentEpisode) return;
-        const firstSpan = p.find("span").first();
-        if (!firstSpan.length) return;
+        if (!currentEpisode) {
+          const inlineEpMatch = fullText.match(/^Episode\s+0*(\d+)\b/i);
+          if (inlineEpMatch) {
+            currentEpisode = { num: inlineEpMatch[1], name: "" };
+          } else {
+            return;
+          }
+        }
 
-        const langMatch = firstSpan.text().trim().match(
-          /^(Hindi\s*DUB|Hindi|Tamil|Telugu|English|Japanese|Korean|Malayalam|Kannada|Bengali|Marathi|Punjabi|Urdu|Multi[\s-]?Audio)\b/i,
-        );
+        const firstSpan = p.find("span").first();
+        const spanText = firstSpan.length ? firstSpan.text().trim() : "";
+        const langMatch =
+          spanText.match(
+            /^(Hindi\s*DUB|Hindi|Tamil|Telugu|English|Japanese|Korean|Malayalam|Kannada|Bengali|Marathi|Punjabi|Urdu|Multi[\s-]?Audio)\b/i,
+          ) ||
+          fullText.match(
+            /^Episode\s+0*\d+(?:\s*\([^)]*\))?\s*[–\-—:]\s*Untouched[^(]*\(([^)]+)\)/i,
+          ) ||
+          fullText.match(
+            /^(Hindi\s*DUB|Hindi|Tamil|Telugu|English|Japanese|Korean|Malayalam|Kannada|Bengali|Marathi|Punjabi|Urdu|Multi[\s-]?Audio)\b/i,
+          );
         if (!langMatch) return;
-        const langName = normalizeLang(langMatch[1]);
+        const rawLang = /multi[\s-]?audio/i.test(langMatch[1])
+          ? "Multi-Audio"
+          : langMatch[1];
+        const langName = normalizeLang(rawLang);
 
         const picked = pickBestServerLink($, p);
         if (!picked) return;
@@ -325,11 +347,7 @@ export const getMeta = async function ({
       $(".entry-content a").each((_, a) => {
         const $a = $(a);
         const href = $a.attr("href");
-        if (!href) return;
-        if (
-          !href.includes("codedew.com/zipper") &&
-          !href.includes("hubcloud")
-        ) {
+        if (!href || !isSupportedDownloadHref(href)) {
           return;
         }
         const anchorText = $a.text().trim();

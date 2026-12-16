@@ -2,6 +2,120 @@ import { throwProviderError } from "../providerErrors";
 import { ProviderContext } from "../types";
 import { gofileExtractor } from "./gofile";
 
+const HUBCLOUD_FALLBACK_HOSTS = [
+  "hubcloud.mov",
+  "hubcloud.club",
+  "hubcloud.pw",
+  "hubcloud.one",
+];
+
+function isHubCloudHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (!lower || lower.endsWith(".example")) return false;
+  return /^(?:[^.]+\.)?hubcloud\.[a-z0-9-]+$/i.test(lower);
+}
+
+async function fetchUrlWithWaf(
+  targetUrl: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  axios: any,
+  openWebView?: ProviderContext["openWebView"],
+): Promise<any> {
+  const targetBaseUrl = targetUrl.split("/").slice(0, 3).join("/");
+  try {
+    return await axios(`${targetUrl}`, { headers, signal });
+  } catch (error: any) {
+    if (error?.response?.status === 403) {
+      if (openWebView) {
+        console.log(
+          `hubcloudExtractor: WAF detected (403) for ${targetUrl}, using solver...`,
+        );
+        const cleanHeaders = { ...headers, Referer: targetBaseUrl };
+
+        const wafResult = await openWebView(targetBaseUrl, {
+          title: "Solve the captcha below and click done",
+          description: "Required to bypass anti-bot protection.",
+          headers: cleanHeaders,
+          waitForCookie: "cf_clearance",
+          force: true,
+        });
+        if (wafResult.userAgent) headers["User-Agent"] = wafResult.userAgent;
+        headers["Cookie"] =
+          (headers["Cookie"] ? headers["Cookie"] + "; " : "") +
+          wafResult.cookies;
+        return await axios(`${targetUrl}`, { headers, signal });
+      }
+      console.log(
+        `hubcloudExtractor: 403 Forbidden for ${targetUrl}, but openWebView solver is not available!`,
+      );
+    }
+    throw error;
+  }
+}
+
+async function fetchInitialHubCloudPage(
+  initialLink: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  axios: any,
+  openWebView?: ProviderContext["openWebView"],
+): Promise<{ res: any; resolvedLink: string; baseUrl: string }> {
+  const initialBaseUrl = initialLink.split("/").slice(0, 3).join("/");
+  try {
+    const res = await fetchUrlWithWaf(
+      initialLink,
+      headers,
+      signal,
+      axios,
+      openWebView,
+    );
+    return { res, resolvedLink: initialLink, baseUrl: initialBaseUrl };
+  } catch (initialError: any) {
+    if (initialError?.response || signal?.aborted) {
+      throw initialError;
+    }
+
+    let parsed: URL | null = null;
+    try {
+      parsed = new URL(initialLink);
+    } catch {}
+
+    if (!parsed || !isHubCloudHost(parsed.hostname)) {
+      throw initialError;
+    }
+
+    const failedHost = parsed.hostname.toLowerCase();
+    for (const host of HUBCLOUD_FALLBACK_HOSTS) {
+      if (host.toLowerCase() === failedHost) continue;
+      const candidateUrlObj = new URL(parsed.href);
+      candidateUrlObj.hostname = host;
+      const candidateUrl = candidateUrlObj.href;
+      try {
+        console.log(`hubcloudExtractor: retrying unreachable host on ${candidateUrl}`);
+        const res = await fetchUrlWithWaf(
+          candidateUrl,
+          headers,
+          signal,
+          axios,
+          openWebView,
+        );
+        return {
+          res,
+          resolvedLink: candidateUrl,
+          baseUrl: candidateUrl.split("/").slice(0, 3).join("/"),
+        };
+      } catch (fallbackError: any) {
+        if (fallbackError?.response?.status === 403 || signal?.aborted) {
+          throw fallbackError;
+        }
+      }
+    }
+
+    throw initialError;
+  }
+}
+
 const hubcloudDecode = function (value: string) {
   if (value === undefined) {
     return "";
@@ -91,44 +205,19 @@ export async function hubcloudExtractor(
     }
     console.log("hubcloudExtractor", link);
     // console.log("headers", headers);
-    const baseUrl = link.split("/").slice(0, 3).join("/");
     const streamLinks: any[] = [];
     const openWebView = providerContext?.openWebView;
 
-    let vLinkRes: any;
-    try {
-      vLinkRes = await axios(`${link}`, { headers, signal });
-    } catch (error: any) {
-      if (error.response?.status === 403) {
-        if (openWebView) {
-          console.log(
-            `hubcloudExtractor: WAF detected (403) for ${link}, using solver...`,
-          );
-          const cleanHeaders = { ...headers, Referer: baseUrl };
-
-
-          const wafResult = await openWebView(baseUrl, {
-            title: "Solve the captcha below and click done",
-            description: "Required to bypass anti-bot protection.",
-            headers: cleanHeaders,
-            waitForCookie: "cf_clearance",
-            force: true,
-          });
-          if (wafResult.userAgent) headers["User-Agent"] = wafResult.userAgent;
-          headers["Cookie"] =
-            (headers["Cookie"] ? headers["Cookie"] + "; " : "") +
-            wafResult.cookies;
-          vLinkRes = await axios(`${link}`, { headers, signal });
-        } else {
-          console.log(
-            `hubcloudExtractor: 403 Forbidden for ${link}, but openWebView solver is not available!`,
-          );
-          throw error;
-        }
-      } else {
-        throw error;
-      }
-    }
+    const initialPage = await fetchInitialHubCloudPage(
+      link,
+      headers,
+      signal,
+      axios,
+      openWebView,
+    );
+    const resolvedLink = initialPage.resolvedLink;
+    const baseUrl = initialPage.baseUrl;
+    const vLinkRes = initialPage.res;
 
     const vLinkText = vLinkRes.data;
     const $vLink = cheerio.load(vLinkText);
@@ -148,7 +237,7 @@ export async function hubcloudExtractor(
     let vcloudLink =
       extractUrlFromScript(vLinkText) ||
       $vLink(".fa-file-download.fa-lg").parent().attr("href") ||
-      link;
+      resolvedLink;
     console.log("vcloudLink", vcloudLink);
     if (vcloudLink?.startsWith("/")) {
       vcloudLink = `${baseUrl}${vcloudLink}`;
@@ -164,7 +253,7 @@ export async function hubcloudExtractor(
     }
 
     let vcloudText = "";
-    if (vcloudLink && !vcloudLink.includes("gofile.io") && vcloudLink !== link) {
+    if (vcloudLink && !vcloudLink.includes("gofile.io") && vcloudLink !== resolvedLink) {
       try {
         const vcloudRes = await axios.get(vcloudLink, { headers, signal });
         vcloudText = vcloudRes.data;

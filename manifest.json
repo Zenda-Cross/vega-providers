@@ -72,7 +72,7 @@
   {
     "display_name": "KatMoviesHd",
     "value": "katmovies",
-    "version": "1.39",
+    "version": "1.40",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/katmovies.png",
     "type": "global",
     "disabled": false,
@@ -173,7 +173,7 @@
   {
     "display_name": "Movies4U",
     "value": "movies4u",
-    "version": "1.32",
+    "version": "1.33",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/movies4u.png",
     "type": "global",
     "disabled": false,
@@ -477,7 +477,7 @@
   {
     "display_name": "AnimeSalt",
     "value": "animesalt",
-    "version": "1.2",
+    "version": "1.3",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/animesalt.png",
     "type": "anime",
     "disabled": false,
@@ -520,7 +520,7 @@
   {
     "display_name": "Kartoons",
     "value": "kartoons",
-    "version": "1.10",
+    "version": "1.11",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kartoons.png",
     "type": "anime",
     "disabled": false,
@@ -547,7 +547,7 @@
   {
     "display_name": "Rareanimes",
     "value": "rareanimes",
-    "version": "1.0",
+    "version": "1.1",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/rareanimes.png",
     "type": "india",
     "disabled": false,
@@ -574,7 +574,7 @@
   {
     "display_name": "AniDream",
     "value": "aniDream",
-    "version": "1.4",
+    "version": "1.5",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/aniDream.png",
     "type": "anime",
     "disabled": false,

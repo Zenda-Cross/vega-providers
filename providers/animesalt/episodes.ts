@@ -1,12 +1,11 @@
 import { EpisodeLink, ProviderContext } from "../types";
-
-const headers = {
-  Accept:
-    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-  "Accept-Language": "en-US,en;q=0.9",
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-};
+import {
+  buildHtmlHeaders,
+  extractSeriesEpisodesFromHtml,
+  getOrigin,
+  resolveAbsoluteUrl,
+  resolveAnimeSaltBaseUrl,
+} from "./shared";
 
 export const getEpisodes = async function ({
   url,
@@ -21,7 +20,6 @@ export const getEpisodes = async function ({
   let targetSeason = 0;
   let isMovie = false;
 
-  // --- Parse custom URLs ---
   if (url.startsWith("watchanimeworld://movie")) {
     try {
       const u = new URL(url);
@@ -40,12 +38,9 @@ export const getEpisodes = async function ({
       console.log("getEpisodes: failed to parse season URL", e);
       return [];
     }
-  } else {
-    // Safety net: detect movie from raw URL path
-    if (url.includes("/movies/") || url.includes("/movie/")) {
-      isMovie = true;
-      pageUrl = url;
-    }
+  } else if (url.includes("/movies/") || url.includes("/movie/")) {
+    isMovie = true;
+    pageUrl = url;
   }
 
   if (!pageUrl) {
@@ -53,25 +48,20 @@ export const getEpisodes = async function ({
     return [];
   }
 
-  console.log(
-    `getEpisodes: fetching ${pageUrl}, ${
-      isMovie ? "MOVIE" : `season: ${targetSeason || "all"}`
-    }`
-  );
+  const defaultBaseUrl = await resolveAnimeSaltBaseUrl();
+  pageUrl = resolveAbsoluteUrl(pageUrl, defaultBaseUrl);
+  const origin = getOrigin(pageUrl, defaultBaseUrl);
 
   try {
-    // ---------- 1. Load the page ----------
-    const res = await axios.get(pageUrl, { headers });
-    const $ = cheerio.load(res.data);
+    const res = await axios.get(pageUrl, {
+      headers: buildHtmlHeaders(origin, providerContext),
+      timeout: 15000,
+    });
+    const html = typeof res.data === "string" ? res.data : "";
+    const $ = cheerio.load(html);
 
-    const origin = new URL(pageUrl).origin;
-
-    // ==================================================================
-    // 🎬 MOVIE — return play button(s)
-    // ==================================================================
     if (isMovie) {
       const movieLinks: EpisodeLink[] = [];
-
       const SERVER_SELECTORS = [
         ".server-list li a",
         ".servers-list li a",
@@ -83,12 +73,10 @@ export const getEpisodes = async function ({
       ];
 
       SERVER_SELECTORS.forEach((sel) => {
-        $(sel).each((_, el) => {
+        $(sel).each((_: number, el: any) => {
           const href = $(el).attr("href") || $(el).attr("data-url") || "";
           if (!href) return;
-          const full = href.startsWith("http")
-            ? href
-            : new URL(href, pageUrl).href;
+          const full = resolveAbsoluteUrl(href, pageUrl);
           if (full === pageUrl || full.endsWith("#")) return;
           const label =
             $(el).text().trim() ||
@@ -103,28 +91,28 @@ export const getEpisodes = async function ({
       if (movieLinks.length === 0) {
         movieLinks.push({ title: "Play", link: pageUrl });
       }
-
-      console.log(`getEpisodes: found ${movieLinks.length} movie links`);
       return movieLinks;
     }
 
-    // ==================================================================
-    // 📺 SERIES
-    // ==================================================================
+    // Next.js /series/<id> route
+    if (/\/series\/\d+/i.test(pageUrl)) {
+      const nextEpisodes = extractSeriesEpisodesFromHtml(html, $, pageUrl);
+      if (nextEpisodes.length > 0) {
+        return nextEpisodes;
+      }
+    }
 
-    // ✅ FIX 1: Real selector for the season buttons
+    // Legacy WordPress AJAX / DOM fallback
     const postId =
       $(".season-buttons a.season-btn[data-post]").first().attr("data-post") ||
       $("a.season-btn[data-post]").first().attr("data-post") ||
       $("article.post").attr("id")?.replace("post-", "") ||
       "";
 
-    // ✅ Helper: extract season + episode from a title or num-epi
     const extractEpisodeInfo = (
       titleText: string,
-      numEpiText: string
+      numEpiText: string,
     ): { season: number; episode: number } | null => {
-      // First try title: "Show Name 1x3" → season 1, episode 3
       const titleMatch = titleText.match(/(\d+)x(\d+)/);
       if (titleMatch) {
         return {
@@ -132,7 +120,6 @@ export const getEpisodes = async function ({
           episode: parseInt(titleMatch[2], 10),
         };
       }
-      // Fallback: num-epi is just the episode number
       const epNum = parseInt(numEpiText.trim(), 10);
       if (!isNaN(epNum)) {
         return { season: targetSeason || 1, episode: epNum };
@@ -141,21 +128,18 @@ export const getEpisodes = async function ({
     };
 
     let episodes: EpisodeLink[] = [];
+    const reqHeaders = buildHtmlHeaders(origin, providerContext);
 
-    // ---------- 2. AJAX to fetch the target season ----------
     if (postId && targetSeason) {
       try {
-        const ajaxUrl = `${origin}/wp-admin/admin-ajax.php`;
-
-        // ✅ FIX 2: GET request (matches torofilm_Public.url usage in the page JS)
-        const ajaxRes = await axios.get(ajaxUrl, {
+        const ajaxRes = await axios.get(`${origin}/wp-admin/admin-ajax.php`, {
           params: {
             action: "action_select_season",
             season: targetSeason,
             post: postId,
           },
           headers: {
-            ...headers,
+            ...reqHeaders,
             Referer: pageUrl,
             "X-Requested-With": "XMLHttpRequest",
           },
@@ -163,38 +147,29 @@ export const getEpisodes = async function ({
 
         let ajaxHtml = "";
         const data = ajaxRes.data;
-        if (typeof data === "string") {
-          ajaxHtml = data;
-        } else if (data && typeof data === "object") {
+        if (typeof data === "string") ajaxHtml = data;
+        else if (data && typeof data === "object") {
           ajaxHtml = data.data || data.html || data.episodes || "";
           if (typeof ajaxHtml !== "string") ajaxHtml = "";
         }
 
         if (ajaxHtml.trim()) {
           const $$ = cheerio.load(ajaxHtml);
-
-          // ✅ FIX 3: parse from .entry-title (which contains "1x3")
-          $$("li article.episodes, li article.post.episodes").each((_, el) => {
+          $$("li article.episodes, li article.post.episodes").each((_: number, el: any) => {
             const $art = $$(el);
-
             const href =
               $art.find("a.lnk-blk").attr("href") ||
               $art.find("a").first().attr("href");
             if (!href) return;
-
-            const titleText = $art.find("h2.entry-title").text().trim();
-            const numEpiText = $art.find(".num-epi").text().trim();
-
-            const info = extractEpisodeInfo(titleText, numEpiText);
+            const info = extractEpisodeInfo(
+              $art.find("h2.entry-title").text().trim(),
+              $art.find(".num-epi").text().trim(),
+            );
             if (!info) return;
-
             if (targetSeason && info.season !== targetSeason) return;
-
             episodes.push({
               title: `Episode ${info.episode}`,
-              link: href.startsWith("http")
-                ? href
-                : new URL(href, pageUrl).href,
+              link: resolveAbsoluteUrl(href, pageUrl),
             });
           });
         }
@@ -203,78 +178,41 @@ export const getEpisodes = async function ({
       }
     }
 
-    // ---------- 3. Fallback: parse the loaded page directly ----------
     if (episodes.length === 0) {
-      $("#episode_by_temp li").each((_, el) => {
+      $("#episode_by_temp li").each((_: number, el: any) => {
         const $art = $(el).find("article.episodes, article.post.episodes");
         if (!$art.length) return;
-
         const href = $art.find("a.lnk-blk").attr("href");
         if (!href) return;
-
-        const titleText = $art.find("h2.entry-title").text().trim();
-        const numEpiText = $art.find(".num-epi").text().trim();
-
-        const info = extractEpisodeInfo(titleText, numEpiText);
+        const info = extractEpisodeInfo(
+          $art.find("h2.entry-title").text().trim(),
+          $art.find(".num-epi").text().trim(),
+        );
         if (!info) return;
-
         if (targetSeason && info.season !== targetSeason) return;
-
         episodes.push({
           title: `Episode ${info.episode}`,
-          link: href.startsWith("http")
-            ? href
-            : new URL(href, pageUrl).href,
+          link: resolveAbsoluteUrl(href, pageUrl),
         });
       });
     }
 
     if (episodes.length === 0) {
-      $("a[href*='/episode/']").each((_, el) => {
-        const href = $(el).attr("href");
-        if (!href) return;
-        const full = href.startsWith("http")
-          ? href
-          : new URL(href, pageUrl).href;
-        const m = full.match(/(\d+)x(\d+)/i) || full.match(/episode[/-](\d+)/i);
-        let epNum = 0;
-        let sNum = 1;
-        if (m) {
-          if (m[2]) {
-            sNum = parseInt(m[1], 10);
-            epNum = parseInt(m[2], 10);
-          } else {
-            epNum = parseInt(m[1], 10);
-          }
-        }
-        if (targetSeason && sNum && sNum !== targetSeason) return;
-        const label = epNum ? `Episode ${epNum}` : $(el).text().trim() || "Episode";
-        episodes.push({
-          title: label,
-          link: full,
-        });
-      });
+      return extractSeriesEpisodesFromHtml(html, $, pageUrl);
     }
 
-    // ---------- 4. Sort by episode number ----------
     episodes.sort((a, b) => {
       const na = parseInt(a.title.match(/\d+/)?.[0] || "0", 10);
       const nb = parseInt(b.title.match(/\d+/)?.[0] || "0", 10);
       return na - nb;
     });
 
-    // Deduplicate
     const seen = new Set<string>();
-    episodes = episodes.filter((e) => {
+    return episodes.filter((e) => {
       if (seen.has(e.link)) return false;
       seen.add(e.link);
       return true;
     });
-
-    console.log(
-      `getEpisodes: found ${episodes.length} episodes for season ${targetSeason}`
-    );
-    return episodes;
   } catch (err) {
     console.log("getEpisodes error:", err);
     return [];
