@@ -568,7 +568,7 @@
     "version": "1.6",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/liveTgTv.jpg",
     "type": "global",
-    "disabled": false,
+    "disabled": true,
     "moduleVersionHeader": true
   },
   {
