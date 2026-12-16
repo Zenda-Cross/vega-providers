@@ -1,21 +1,61 @@
 import type { ProviderContext } from "../types";
 
-const BROWSER_HEADERS: Record<string, string> = {
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+const BASE_HEADERS: Record<string, string> = {
   Accept:
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
   "Accept-Language": "en-US,en;q=0.9",
-  "sec-ch-ua":
-    '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
-  "sec-ch-ua-mobile": "?0",
-  "sec-ch-ua-platform": '"Windows"',
-  "Sec-Fetch-Dest": "document",
-  "Sec-Fetch-Mode": "navigate",
-  "Sec-Fetch-Site": "same-origin",
-  "Sec-Fetch-User": "?1",
   "Upgrade-Insecure-Requests": "1",
 };
+
+const AUTO_RESOLVE_READY_JS = `(function () {
+  if (window.__vegaMissavReadyPoll) return;
+  window.__vegaMissavReadyPoll = true;
+  var readyAt = 0;
+
+  function isChallengePage() {
+    var title = (document.title || "").trim();
+    if (/^(?:just a moment|attention required)/i.test(title)) return true;
+    if (document.getElementById("challenge-form") || document.getElementById("cf-challenge-running")) return true;
+    if (document.querySelector("iframe[src*='challenges.cloudflare.com'], input[name='cf-turnstile-response']")) return true;
+    return false;
+  }
+
+  function hasContent() {
+    return Boolean(
+      document.querySelector("div.aspect-w-16, h1, meta[property='og:title']") &&
+      document.documentElement &&
+      document.documentElement.innerHTML.length > 500
+    );
+  }
+
+  function sendHtml() {
+    if (!window.ReactNativeWebView) return false;
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        __waf: true,
+        data: document.documentElement.outerHTML
+      }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  var timer = setInterval(function () {
+    if (isChallengePage()) {
+      readyAt = 0;
+      return;
+    }
+    if (!hasContent()) return;
+    if (!readyAt) readyAt = Date.now();
+    // Resolve right away once cf_clearance is present, or after a brief settle
+    // window if the WebView loaded the page without needing a cookie challenge.
+    var hasClearance = /(?:^|;\\s*)cf_clearance=/.test(document.cookie || "");
+    if (hasClearance || Date.now() - readyAt >= 1200) {
+      if (sendHtml()) clearInterval(timer);
+    }
+  }, 400);
+})(); true;`;
 
 function isChallenged(response: any): boolean {
   const data = typeof response?.data === "string" ? response.data : "";
@@ -24,6 +64,71 @@ function isChallenged(response: any): boolean {
       data,
     ) || response?.headers?.["cf-mitigated"] === "challenge"
   );
+}
+
+function buildCookieHeader(map: Record<string, string> | undefined): string {
+  if (!map || typeof map !== "object") return "";
+  return Object.entries(map)
+    .filter(([k, v]) => k && typeof v === "string" && v)
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
+}
+
+function buildRequestHeaders(
+  origin: string,
+  commonHeaders: Record<string, string> | undefined,
+  cookies: string,
+  sessionUserAgent?: string,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    ...(commonHeaders || {}),
+    ...BASE_HEADERS,
+    Referer: `${origin}/`,
+  };
+  if (sessionUserAgent) {
+    // Drop client-hint headers from commonHeaders if the WebView User-Agent differs,
+    // because mismatched sec-ch-ua / sec-ch-ua-platform causes Cloudflare 403 loops.
+    const commonUa =
+      commonHeaders?.["User-Agent"] || commonHeaders?.["user-agent"] || "";
+    if (commonUa !== sessionUserAgent) {
+      for (const key of Object.keys(headers)) {
+        if (/^sec-ch-ua/i.test(key)) delete headers[key];
+      }
+    }
+    headers["User-Agent"] = sessionUserAgent;
+  }
+  if (cookies) {
+    headers.Cookie = cookies;
+  }
+  return headers;
+}
+
+async function openMissAvWebView(
+  url: string,
+  origin: string,
+  context: ProviderContext,
+  force: boolean,
+) {
+  const baseOptions = {
+    title: "Verify access to MissAV",
+    description: "Complete the website verification to continue.",
+    headers: { Referer: `${origin}/` },
+    waitForCookie: "cf_clearance",
+    force,
+    timeoutMs: 120000,
+  };
+  try {
+    return await context.openWebView(url, {
+      ...baseOptions,
+      injectedJavaScript: AUTO_RESOLVE_READY_JS,
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || "");
+    if (/does not run provider JavaScript/i.test(msg)) {
+      return await context.openWebView(url, baseOptions);
+    }
+    throw err;
+  }
 }
 
 export async function getPage(
@@ -37,13 +142,17 @@ export async function getPage(
     cookies: string;
     userAgent: string;
   }>(cacheKey);
-  const headers: Record<string, string> = {
-    ...context.commonHeaders,
-    ...BROWSER_HEADERS,
-    Referer: `${origin}/`,
-    ...(session?.cookies ? { Cookie: session.cookies } : {}),
-    ...(session?.userAgent ? { "User-Agent": session.userAgent } : {}),
-  };
+  const jarCookies = buildCookieHeader(await context.getCookies?.(url).catch(() => undefined));
+  const initialCookies = /(?:^|;\s*)cf_clearance=/.test(jarCookies)
+    ? jarCookies
+    : session?.cookies || jarCookies;
+  const hadClearance = /(?:^|;\s*)cf_clearance=/.test(initialCookies);
+  const headers = buildRequestHeaders(
+    origin,
+    context.commonHeaders,
+    initialCookies,
+    session?.userAgent,
+  );
 
   let original: any;
   try {
@@ -69,18 +178,11 @@ export async function getPage(
     );
   }
 
-  await context.kvStore?.delete(cacheKey);
-  const verificationHeaders = Object.fromEntries(
-    Object.entries(headers).filter(([name]) => name.toLowerCase() !== "cookie"),
-  );
-  const result = await context.openWebView(url, {
-    title: "Verify access to MissAV",
-    description: "Complete the website verification to continue.",
-    headers: verificationHeaders,
-    waitForCookie: "cf_clearance",
-    force: true,
-    timeoutMs: 120000,
-  });
+  if (hadClearance) {
+    await context.kvStore?.delete(cacheKey);
+  }
+
+  const result = await openMissAvWebView(url, origin, context, hadClearance);
 
   if (signal?.aborted) {
     throw new Error("MissAV: request cancelled");
@@ -97,22 +199,26 @@ export async function getPage(
   }
 
   const verified = {
-    cookies: result.cookies || "",
+    cookies: result.cookies || initialCookies || "",
     userAgent: result.userAgent || headers["User-Agent"] || "",
   };
-  await context.kvStore?.set(cacheKey, verified);
+  if (verified.cookies || verified.userAgent) {
+    await context.kvStore?.set(cacheKey, verified);
+  }
 
   if (rendered) {
     return { data: result.data as string, status: 200, url: result.url || url };
   }
 
+  const retryHeaders = buildRequestHeaders(
+    origin,
+    context.commonHeaders,
+    verified.cookies,
+    verified.userAgent,
+  );
   const response = await context.axios.get<string>(url, {
     signal,
-    headers: {
-      ...headers,
-      Cookie: verified.cookies,
-      ...(verified.userAgent ? { "User-Agent": verified.userAgent } : {}),
-    },
+    headers: retryHeaders,
   });
   if (isChallenged(response)) {
     throw new Error("MissAV: verification was not accepted; please retry");
