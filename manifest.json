@@ -596,5 +596,14 @@
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kartoons.png",
     "type": "anime",
     "disabled": false
+  },
+  {
+    "display_name": "Live TV",
+    "value": "liveTv",
+    "version": "1.0",
+    "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/liveTv.png",
+    "type": "global",
+    "disabled": false,
+    "moduleVersionHeader": true
   }
 ]
