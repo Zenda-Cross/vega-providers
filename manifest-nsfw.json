@@ -1,5 +1,10 @@
 [
   {
+    "type": "source",
+    "name": "Zenda-Cross (NSFW)",
+    "disabled": true
+  },
+  {
     "display_name": "MissAV",
     "value": "missav",
     "version": "1.3",

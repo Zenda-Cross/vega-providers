@@ -1,5 +1,10 @@
 [
   {
+    "type": "source",
+    "name": "Zenda-Cross",
+    "disabled": true
+  },
+  {
     "display_name": "VMovies",
     "value": "vega",
     "version": "2.52",

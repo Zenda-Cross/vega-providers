@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { z } = require("zod");
 const { providerContext } = require("./provider-test-context");
+const { extractManifestProviders } = require("../provider-build-metadata");
 const rootDir = path.join(__dirname, "..");
 
 // Zod schemas for response validation
@@ -135,7 +136,9 @@ class ProviderTester {
       if (!fs.existsSync(manifestPath)) {
         return [];
       }
-      return JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+      return extractManifestProviders(
+        JSON.parse(fs.readFileSync(manifestPath, "utf-8")),
+      );
     } catch (error) {
       return [];
     }

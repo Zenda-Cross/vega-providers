@@ -2,7 +2,7 @@ const esbuild = require("esbuild");
 const fs = require("fs");
 const path = require("path");
 const { minify } = require("terser");
-const {createProviderHeader} = require("./provider-build-metadata");
+const {createProviderHeader, extractManifestProviders} = require("./provider-build-metadata");
 
 const SKIP_MINIFY = process.env.SKIP_MINIFY === "true";
 
@@ -22,7 +22,7 @@ const providerDirs = fs
 const loadManifest = (fileName) => {
   const filePath = path.join(__dirname, fileName);
   return fs.existsSync(filePath)
-    ? JSON.parse(fs.readFileSync(filePath, "utf8"))
+    ? extractManifestProviders(JSON.parse(fs.readFileSync(filePath, "utf8")))
     : [];
 };
 const manifest = [
