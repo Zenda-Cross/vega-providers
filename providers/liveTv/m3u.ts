@@ -112,6 +112,17 @@ export function parseM3U(text: string): ParsedSource[] {
   const cleaned = text.replace(/^\uFEFF/, "");
   const out: ParsedSource[] = [];
   let current: ParsedSource | undefined;
+  let pendingHeaders: Record<string, string> = {};
+  let pendingManifestType: "hls" | "mpd" | "mp4" | undefined;
+  let pendingLicenseType: string | undefined;
+  let pendingLicenseKey: string | undefined;
+
+  const resetPending = () => {
+    pendingHeaders = {};
+    pendingManifestType = undefined;
+    pendingLicenseType = undefined;
+    pendingLicenseKey = undefined;
+  };
 
   let start = 0;
   while (start <= cleaned.length) {
@@ -127,57 +138,73 @@ export function parseM3U(text: string): ParsedSource[] {
       const info = parseExtInf(line);
       if (!info) {
         current = undefined;
+        resetPending();
         continue;
       }
       current = {
         ...info,
         url: "",
-        headers: {},
+        headers: { ...pendingHeaders },
+        ...(pendingManifestType ? { manifestType: pendingManifestType } : {}),
+        ...(pendingLicenseType ? { licenseType: pendingLicenseType } : {}),
+        ...(pendingLicenseKey ? { licenseKey: pendingLicenseKey } : {}),
       };
-    } else if (current && line.startsWith("#KODIPROP:")) {
+      resetPending();
+    } else if (line.startsWith("#KODIPROP:")) {
       const val = line.slice(10);
       const eq = val.indexOf("=");
       if (eq > 0) {
         const prop = val.slice(0, eq).trim();
         const value = val.slice(eq + 1).trim();
+        const target = current;
         if (prop === "inputstream.adaptive.manifest_type") {
-          if (value === "mpd" || value === "hls" || value === "mp4") current.manifestType = value;
+          if (value === "mpd" || value === "hls" || value === "mp4") {
+            if (target) target.manifestType = value;
+            else pendingManifestType = value;
+          }
         } else if (prop === "inputstream.adaptive.license_type") {
-          current.licenseType = value;
+          if (target) target.licenseType = value;
+          else pendingLicenseType = value;
         } else if (prop === "inputstream.adaptive.license_key") {
-          current.licenseKey = value;
+          if (target) target.licenseKey = value;
+          else pendingLicenseKey = value;
         }
       }
-    } else if (current && line.startsWith("#EXTHTTP:")) {
+    } else if (line.startsWith("#EXTHTTP:")) {
       try {
         const parsed = JSON.parse(line.slice(9));
         if (parsed && typeof parsed === "object") {
+          const targetHeaders = current ? current.headers : pendingHeaders;
           for (const [k, v] of Object.entries(parsed)) {
-            if (typeof v === "string") setHeader(current.headers, k, v);
+            if (typeof v === "string") setHeader(targetHeaders, k, v);
           }
         }
       } catch {
         // Ignore malformed optional header directives.
       }
-    } else if (current && line.startsWith("#EXTVLCOPT:")) {
+    } else if (line.startsWith("#EXTVLCOPT:")) {
       const val = line.slice(11);
       const eq = val.indexOf("=");
       if (eq > 0) {
         const key = val.slice(0, eq).trim();
         const content = val.slice(eq + 1).trim();
+        const targetHeaders = current ? current.headers : pendingHeaders;
         if (key === "http-extra-headers") {
           for (const part of content.split(/\\r\\n|\\n/)) {
             const colon = part.indexOf(":");
-            if (colon > 0) setHeader(current.headers, part.slice(0, colon), part.slice(colon + 1));
+            if (colon > 0) setHeader(targetHeaders, part.slice(0, colon), part.slice(colon + 1));
           }
         } else if (key === "http-user-agent" || key === "http-referrer" || key === "http-cookie") {
-          setHeader(current.headers, key.slice(5), content);
+          setHeader(targetHeaders, key.slice(5), content);
         }
       }
     } else if (current && /^https?:\/\//i.test(line)) {
       current.url = splitUrlAndPipeHeaders(line, current.headers);
       out.push(current);
       current = undefined;
+      resetPending();
+    } else if (!line.startsWith("#")) {
+      resetPending();
     }
   }
   return out;

@@ -23,6 +23,40 @@ function rankStream(stream: Stream, isDownload: boolean): number {
   return kind * 10 + secure;
 }
 
+async function probeManifest(
+  url: string,
+  headers: Record<string, string>,
+  providerContext: ProviderContext,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; status?: number }> {
+  try {
+    const res = await providerContext.axios.get(url, {
+      signal,
+      timeout: 5000,
+      responseType: "text",
+      headers: {
+        ...headers,
+        Range: "bytes=0-2048",
+      },
+    });
+    const status = typeof (res as { status?: unknown })?.status === "number"
+      ? (res as { status: number }).status
+      : 200;
+    if (status >= 400 && status !== 429) {
+      return { ok: false, status };
+    }
+    return { ok: true, status };
+  } catch (err) {
+    const status = err && typeof err === "object" && "response" in err
+      ? (err as { response?: { status?: number } }).response?.status
+      : undefined;
+    if (typeof status === "number" && status >= 400 && status !== 429) {
+      return { ok: false, status };
+    }
+    return { ok: true };
+  }
+}
+
 export async function getStream({
   link,
   providerContext,
@@ -42,7 +76,7 @@ export async function getStream({
   }
 
   const download = Boolean(isDownload);
-  const streams: Stream[] = [];
+  const candidates: Stream[] = [];
   const seen = new Set<string>();
   let drmFailed = false;
   let skippedForDownload = false;
@@ -74,7 +108,7 @@ export async function getStream({
       ? `${sourceLabel} • ${type.toUpperCase()} (ClearKey)`
       : `${sourceLabel} • ${type.toUpperCase()}`;
 
-    streams.push({
+    candidates.push({
       server: serverLabel,
       link: variant.url,
       type,
@@ -84,10 +118,30 @@ export async function getStream({
     });
   }
 
-  if (!streams.length) {
+  if (!candidates.length) {
     if (download && skippedForDownload) return [];
     if (drmFailed) throw new Error("Live TV: failed to resolve DRM keys for this channel");
     throw new Error("Live TV: no playable source found for this channel");
+  }
+
+  let streams = candidates;
+  let failedStatus: number | undefined;
+  if (candidates.length > 1 || ref.src === "playbox") {
+    const probed = await Promise.all(
+      candidates.map(async s => ({
+        stream: s,
+        probe: await probeManifest(s.link, s.headers || {}, providerContext, signal),
+      })),
+    );
+    const working = probed.filter(p => p.probe.ok).map(p => p.stream);
+    if (working.length) {
+      streams = working;
+    } else {
+      failedStatus = probed.find(p => p.probe.status)?.probe.status;
+      if (failedStatus) {
+        throw new Error(`Live TV: stream returned HTTP ${failedStatus}`);
+      }
+    }
   }
 
   return streams

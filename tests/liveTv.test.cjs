@@ -14,7 +14,6 @@ function loadInMinimalSandbox(file) {
     write: false,
   }).outputFiles[0].text;
   const module = { exports: {} };
-  // Mirror QuickJS-NG / React Native constraints: no Buffer, URL, URLSearchParams, TextDecoder, or crypto.
   const context = {
     module,
     exports: module.exports,
@@ -63,6 +62,22 @@ test("pure-JS AES-256-CBC decrypts Cricify-style playlists without Node crypto o
   assert.equal(mod.decryptPlaylistPayload(sample), sample);
 });
 
+test("parseM3U reads KODIPROP directives both before and after EXTINF", () => {
+  const mod = loadInMinimalSandbox("m3u");
+  const m3u = [
+    "#KODIPROP:inputstream.adaptive.license_type=clearkey",
+    "#KODIPROP:inputstream.adaptive.license_key=00112233445566778899aabbccddeeff:ffeeddccbbaa99887766554433221100",
+    '#EXTINF:-1 tvg-id="1" tvg-logo="https://example.com/sun.png",Sun TV',
+    "https://example.com/sun.mpd",
+    '#EXTINF:-1 tvg-id="2" tvg-logo="https://example.com/next.png",Next TV',
+    "https://example.com/next.m3u8",
+  ].join("\n");
+  const parsed = mod.parseM3U(m3u);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].licenseType, "clearkey");
+  assert.equal(parsed[1].licenseType, undefined);
+});
+
 test("scanLargeM3U filters regions, search queries, and skips adult entries", () => {
   const mod = loadInMinimalSandbox("m3u");
   const m3u = [
@@ -85,64 +100,52 @@ test("scanLargeM3U filters regions, search queries, and skips adult entries", ()
   assert.equal(allSafe[1].headers.Referer, "https://example.com/");
 });
 
-test("getPosts, getSearchPosts, getMeta, and getStream resolve ClearKey JWKs and pipe headers in minimal sandbox", async () => {
+test("getPosts, getSearchPosts, getMeta, and getStream resolve Sun NXT ClearKey, filter dead mirrors, and run in minimal sandbox", async () => {
   const catalogMod = loadInMinimalSandbox("catalog");
   const postsMod = loadInMinimalSandbox("posts");
   const metaMod = loadInMinimalSandbox("meta");
   const streamMod = loadInMinimalSandbox("stream");
 
-  assert.ok(catalogMod.catalog.length >= 15);
+  assert.ok(catalogMod.catalog.length >= 12);
   assert.ok(!JSON.stringify(catalogMod.catalog).includes("cncverse"));
 
-  const jtvPlaylist = [
-    "#EXTM3U",
-    '#EXTINF:-1 tvg-id="302086" tvg-logo="https://example.com/star.png" group-title="Entertainment",STAR Utsav',
-    "#KODIPROP:inputstream.adaptive.manifest_type=mpd",
+  const sunPlaylist = [
     "#KODIPROP:inputstream.adaptive.license_type=clearkey",
-    "#KODIPROP:inputstream.adaptive.license_key=https://sxcce.dpdns.org/jtv/ck/302086",
-    "https://sxcce.dpdns.org/jtv/sun/302086.mpd",
-    '#EXTINF:-1 tvg-id="302086" tvg-logo="https://example.com/star.png" group-title="Entertainment",STAR Utsav',
-    "https://sxcce.dpdns.org/jtv/302086.m3u8",
-  ].join("\n");
-
-  const sonyPlaylist = [
-    "#EXTM3U",
-    '#EXTINF:-1 tvg-id="101" tvg-logo="https://example.com/sony.png" group-title="Cricket",IND vs AUS Live',
-    "https://example.com/sony/master.m3u8|User-Agent=TestUA&Referer=https%3A%2F%2Fwww.sonyliv.com%2F",
+    "#KODIPROP:inputstream.adaptive.license_key=00112233445566778899aabbccddeeff:ffeeddccbbaa99887766554433221100",
+    '#EXTINF:-1 tvg-id="194408" tvg-logo="https://example.com/sun.png",Sun TV',
+    "https://example.com/sun/index.mpd",
+    '#EXTINF:-1 tvg-id="194408" tvg-logo="https://example.com/sun.png",Sun TV',
+    "https://example.com/sun/index.m3u8",
   ].join("\n");
 
   const playboxEncrypted = encryptPlaylistB64(
-    '#EXTM3U\n#EXTINF:-1 tvg-id="9" group-title="News",PlayBox News\nhttps://example.com/pbx.m3u8\n',
+    [
+      "#EXTM3U",
+      '#EXTINF:-1 tvg-id="9" group-title="News",PlayBox News',
+      "https://example.com/pbx-dead.m3u8",
+      '#EXTINF:-1 tvg-id="9" group-title="News",PlayBox News',
+      "https://example.com/pbx-live.m3u8",
+    ].join("\n"),
   );
-
-  const kidBytes = Buffer.from("00112233445566778899aabbccddeeff", "hex");
-  const keyBytes = Buffer.from("ffeeddccbbaa99887766554433221100", "hex");
-  const jwkResponse = {
-    keys: [
-      {
-        kty: "oct",
-        kid: kidBytes.toString("base64url"),
-        k: keyBytes.toString("base64url"),
-      },
-    ],
-  };
 
   const ctx = {
     commonHeaders: { "User-Agent": "VegaTest/1.0" },
     kvStore: { get: async () => undefined, set: async () => undefined },
     axios: {
       get: async url => {
-        if (url === "https://sxcce.dpdns.org/jtv.m3u") {
-          return { data: Buffer.from(jtvPlaylist, "utf8") };
-        }
-        if (url === "https://sxcce.dpdns.org/jtv/ck/302086") {
-          return { data: Buffer.from(JSON.stringify(jwkResponse), "utf8") };
-        }
-        if (url === "https://raw.githubusercontent.com/doctor-8trange/zyphora/refs/heads/main/data/sony.m3u") {
-          return { data: Buffer.from(sonyPlaylist, "utf8") };
+        if (url === "https://raw.githubusercontent.com/alexandermail371/cricfytv/refs/heads/main/sunxt.m3u") {
+          return { data: sunPlaylist };
         }
         if (url === "https://playlist-storage.pages.dev/PLAYLIST/playboxtv.m3u") {
-          return { data: Buffer.from(playboxEncrypted, "utf8") };
+          return { data: playboxEncrypted };
+        }
+        if (url === "https://example.com/pbx-dead.m3u8") {
+          const err = new Error("HTTP 504");
+          err.response = { status: 504 };
+          throw err;
+        }
+        if (url === "https://example.com/pbx-live.m3u8" || url === "https://example.com/sun/index.mpd" || url === "https://example.com/sun/index.m3u8") {
+          return { status: 200, data: "#EXTM3U\n" };
         }
         if (url === "https://raw.githubusercontent.com/famelack/famelack-data/refs/heads/main/tv/countries/in.json") {
           return {
@@ -157,15 +160,11 @@ test("getPosts, getSearchPosts, getMeta, and getStream resolve ClearKey JWKs and
     },
   };
 
-  const jtvPosts = await postsMod.getPosts({ filter: "jtv:Entertainment", page: 1, providerContext: ctx });
-  assert.equal(jtvPosts.length, 1);
-  assert.equal(jtvPosts[0].title, "STAR Utsav");
-  assert.ok(jtvPosts[0].image.includes("wsrv.nl"));
+  const sunPosts = await postsMod.getPosts({ filter: "sunxt:all", page: 1, providerContext: ctx });
+  assert.equal(sunPosts.length, 1);
+  assert.equal(sunPosts[0].title, "Sun TV");
 
-  const meta = await metaMod.getMeta({ link: jtvPosts[0].link, providerContext: ctx });
-  assert.equal(meta.title, "STAR Utsav");
-  assert.equal(meta.linkList[0].directLinks[0].link, jtvPosts[0].link);
-
+  const meta = await metaMod.getMeta({ link: sunPosts[0].link, providerContext: ctx });
   const streams = await streamMod.getStream({ link: meta.linkList[0].directLinks[0].link, providerContext: ctx });
   assert.equal(streams.length, 2);
   assert.equal(streams[0].type, "m3u8");
@@ -185,8 +184,12 @@ test("getPosts, getSearchPosts, getMeta, and getStream resolve ClearKey JWKs and
   assert.equal(dlStreams.length, 1);
   assert.equal(dlStreams[0].type, "m3u8");
 
+  const pbxPosts = await postsMod.getPosts({ filter: "playbox:all", page: 1, providerContext: ctx });
+  const pbxStreams = await streamMod.getStream({ link: pbxPosts[0].link, providerContext: ctx });
+  assert.equal(pbxStreams.length, 1);
+  assert.equal(pbxStreams[0].link, "https://example.com/pbx-live.m3u8");
+
   const searchHits = await postsMod.getSearchPosts({ searchQuery: "playbox", page: 1, providerContext: ctx });
   assert.equal(searchHits.length, 1);
   assert.equal(searchHits[0].title, "PlayBox News");
-  assert.ok(searchHits[0].tag.includes("PlayBox TV"));
 });

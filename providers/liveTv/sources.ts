@@ -22,13 +22,10 @@ const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; rv:78.0) Gecko/20100101 Firefox/78.0";
 
 const URLS = {
-  jtv: "https://sxcce.dpdns.org/jtv.m3u",
   clown: "https://sxcce.dpdns.org/playlist.m3u",
   playbox: "https://playlist-storage.pages.dev/PLAYLIST/playboxtv.m3u",
-  freelivesports: "https://playlist-storage.pages.dev/PLAYLIST/freelivesports.m3u",
   dangal: "https://playlist-storage.pages.dev/PLAYLIST/DangalPlay.m3u",
-  freetv: "https://playlist-storage.pages.dev/PLAYLIST/freetv.m3u",
-  distro: "https://playlist-storage.pages.dev/PLAYLIST/DistroTV.m3u",
+  sunxt: "https://raw.githubusercontent.com/alexandermail371/cricfytv/refs/heads/main/sunxt.m3u",
   sony: "https://raw.githubusercontent.com/doctor-8trange/zyphora/refs/heads/main/data/sony.m3u",
   fancode: "https://raw.githubusercontent.com/Jitendra-unatti/fancode/refs/heads/main/data/fancode.m3u",
   tvgarden: (cc: string) =>
@@ -403,11 +400,8 @@ async function loadSportsAggregate(
   const results = await Promise.allSettled([
     loadM3USource("sony", "Sony Sports", URLS.sony, providerContext, signal, false),
     loadM3USource("fancode", "FanCode", URLS.fancode, providerContext, signal, false),
-    loadM3USource("freelivesports", "FreeLiveSports", URLS.freelivesports, providerContext, signal, true),
-    loadM3USource("jtv", "Jio TV+", URLS.jtv, providerContext, signal, false).then(list =>
-      list.filter(c => /sport|cricket|football|tennis/i.test(c.group + " " + c.title)),
-    ),
     loadM3USource("iptvorg:cat:sports", "IPTV-Org Sports", URLS.iptvCat("sports"), providerContext, signal, false),
+    loadClown("PPV", providerContext, signal, undefined, 200),
   ]);
 
   const out: ChannelEntry[] = [];
@@ -425,25 +419,14 @@ export async function fetchChannelsForFilter(
   if (filter === "sports:all") {
     return loadSportsAggregate(providerContext, signal);
   }
-  if (filter.startsWith("jtv:")) {
-    const group = filter.slice(4);
-    const list = await loadM3USource("jtv", "Jio TV+", URLS.jtv, providerContext, signal, false);
-    return group === "all" ? list : list.filter(c => c.group === group);
-  }
   if (filter === "playbox:all") {
     return loadM3USource("playbox", "PlayBox TV", URLS.playbox, providerContext, signal, true);
-  }
-  if (filter === "freetv:all") {
-    return loadM3USource("freetv", "FreeTV India", URLS.freetv, providerContext, signal, true);
   }
   if (filter === "dangal:all") {
     return loadM3USource("dangal", "DangalPlay", URLS.dangal, providerContext, signal, true);
   }
-  if (filter === "distro:all") {
-    return loadM3USource("distro", "DistroTV", URLS.distro, providerContext, signal, true);
-  }
-  if (filter === "freelivesports:all") {
-    return loadM3USource("freelivesports", "FreeLiveSports", URLS.freelivesports, providerContext, signal, true);
+  if (filter === "sunxt:all") {
+    return loadM3USource("sunxt", "Sun NXT", URLS.sunxt, providerContext, signal, false);
   }
   if (filter.startsWith("clown:")) {
     const region = filter.slice(6) || "IN";
@@ -468,7 +451,7 @@ export async function fetchChannelsForFilter(
     }
     return rows;
   }
-  return loadM3USource("jtv", "Jio TV+", URLS.jtv, providerContext, signal, false);
+  return loadTvGarden("in", providerContext, signal);
 }
 
 export async function searchAllSources(
@@ -482,11 +465,9 @@ export async function searchAllSources(
   const tasks: Promise<ChannelEntry[]>[] = [
     loadM3USource("sony", "Sony Sports", URLS.sony, providerContext, signal, false),
     loadM3USource("fancode", "FanCode", URLS.fancode, providerContext, signal, false),
-    loadM3USource("jtv", "Jio TV+", URLS.jtv, providerContext, signal, false),
+    loadM3USource("sunxt", "Sun NXT", URLS.sunxt, providerContext, signal, false),
     loadM3USource("playbox", "PlayBox TV", URLS.playbox, providerContext, signal, true),
-    loadM3USource("freelivesports", "FreeLiveSports", URLS.freelivesports, providerContext, signal, true),
     loadM3USource("dangal", "DangalPlay", URLS.dangal, providerContext, signal, true),
-    loadM3USource("freetv", "FreeTV India", URLS.freetv, providerContext, signal, true),
     loadTvGarden("in", providerContext, signal),
     loadTvGarden("us", providerContext, signal),
     loadTvGarden("uk", providerContext, signal),
@@ -562,18 +543,14 @@ export async function resolveSourceVariants(
 
   try {
     const list = await fetchChannelsForFilter(
-      ref.src === "jtv"
-        ? "jtv:all"
-        : ref.src === "playbox" ||
-            ref.src === "freetv" ||
-            ref.src === "dangal" ||
-            ref.src === "distro" ||
-            ref.src === "freelivesports" ||
-            ref.src === "pluto"
-          ? `${ref.src}:all`
-          : ref.src === "sony" || ref.src === "fancode"
-            ? "sports:all"
-            : ref.src,
+      ref.src === "playbox" ||
+        ref.src === "dangal" ||
+        ref.src === "sunxt" ||
+        ref.src === "pluto"
+        ? `${ref.src}:all`
+        : ref.src === "sony" || ref.src === "fancode"
+          ? "sports:all"
+          : ref.src,
       providerContext,
       signal,
     );
