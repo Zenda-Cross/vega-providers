@@ -21,6 +21,62 @@ const headers = {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0",
 };
 
+function isDownloadOnlyServer(server: string = ""): boolean {
+  const s = server.toLowerCase();
+  return (
+    s.includes("google cdn") ||
+    s.includes("download only") ||
+    s.includes("gdrive")
+  );
+}
+
+async function orderVegaStreams(
+  streams: Stream[],
+  providerContext: ProviderContext,
+  isDownload?: boolean,
+): Promise<Stream[]> {
+  if (streams.length <= 1) return streams;
+
+  if (!isDownload) {
+    const playable: Stream[] = [];
+    const downloadOnly: Stream[] = [];
+    for (const stream of streams) {
+      if (isDownloadOnlyServer(stream.server)) {
+        downloadOnly.push(stream);
+      } else {
+        playable.push(stream);
+      }
+    }
+    return [...playable, ...downloadOnly];
+  }
+
+  let preferredServer = "auto";
+  try {
+    preferredServer = (
+      (await providerContext?.kvStore?.get<string>("vega_preferredDownloadServer")) ||
+      (await providerContext?.kvStore?.get<string>("preferredDownloadServer")) ||
+      "auto"
+    )
+      .toLowerCase()
+      .trim();
+  } catch {}
+
+  if (!preferredServer || preferredServer === "auto") {
+    return streams;
+  }
+
+  const preferred: Stream[] = [];
+  const rest: Stream[] = [];
+  for (const stream of streams) {
+    if ((stream.server || "").toLowerCase().includes(preferredServer)) {
+      preferred.push(stream);
+    } else {
+      rest.push(stream);
+    }
+  }
+  return [...preferred, ...rest];
+}
+
 export async function getStream({
   link,
   type,
@@ -71,7 +127,9 @@ export async function getStream({
     }
 
     if (!hubcloudUrl) {
-      if (streamLinks.length > 0) return streamLinks;
+      if (streamLinks.length > 0) {
+        return await orderVegaStreams(streamLinks, providerContext, isDownload);
+      }
     }
 
     link = hubcloudUrl;
@@ -245,10 +303,10 @@ export async function getStream({
     }
 
     if (streamLinks.length > 0) {
-      return streamLinks;
+      return await orderVegaStreams(streamLinks, providerContext, isDownload);
     }
 
-    return await hubcloudExtractor(
+    const fallbackStreams = await hubcloudExtractor(
       link,
       signal,
       axios,
@@ -258,6 +316,9 @@ export async function getStream({
       isDownload,
       "vega",
     );
+    return Array.isArray(fallbackStreams)
+      ? await orderVegaStreams(fallbackStreams, providerContext, isDownload)
+      : fallbackStreams;
   } catch (error: any) {
     throwProviderError("Vega", "stream", error);
   }
