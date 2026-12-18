@@ -130,11 +130,22 @@ function decryptVidyPayload(payload: string, seed: string, mediaId: number): any
     }
   }
 
-  const jsonStr =
-    typeof TextDecoder !== "undefined"
-      ? new TextDecoder("utf-8").decode(buf.subarray(MAGIC_PREFIX.length))
-      : Buffer.from(buf.subarray(MAGIC_PREFIX.length)).toString("utf8");
+  const jsonStr = decodeUtf8(buf.subarray(MAGIC_PREFIX.length));
   return JSON.parse(jsonStr);
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  if (typeof TextDecoder !== "undefined") {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes).toString("utf8");
+  }
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return decodeURIComponent(escape(binary));
 }
 
 function parseQuality(label?: string): "360" | "480" | "720" | "1080" | "2160" {
@@ -146,15 +157,76 @@ function parseQuality(label?: string): "360" | "480" | "720" | "1080" | "2160" {
 const VIDY_CITIES = [
   "miami",
   "boise",
-  "seattle",
-  "atlanta",
-  "phoenix",
   "chicago",
-  "oakland",
-  "reno",
   "vegas",
+  "reno",
+  "oakland",
+  "seattle",
+  "phoenix",
+  "austin",
+  "dallas",
   "delhi",
 ];
+
+const SEED_CACHE_PREFIX = "1flex:vidy:seed:";
+const memSeedCache = new Map<string, { seed: string; expiresAt: number }>();
+const inFlightSeeds = new Map<string, Promise<string | undefined>>();
+
+async function getVidySeed(
+  tmdbId: string,
+  axios: any,
+  kvStore?: any,
+  signal?: AbortSignal
+): Promise<string | undefined> {
+  const now = Date.now();
+  const mem = memSeedCache.get(tmdbId);
+  if (mem && mem.expiresAt > now) {
+    return mem.seed;
+  }
+
+  try {
+    if (kvStore && typeof kvStore.get === "function") {
+      const stored = await kvStore.get(`${SEED_CACHE_PREFIX}${tmdbId}`);
+      if (stored && stored.seed && stored.expiresAt > now) {
+        memSeedCache.set(tmdbId, stored);
+        return stored.seed;
+      }
+    }
+  } catch {}
+
+  const pending = inFlightSeeds.get(tmdbId);
+  if (pending) return pending;
+
+  const promise = axios
+    .get(`${WE_API}/seed?mediaId=${tmdbId}`, {
+      signal,
+      timeout: 4000,
+      headers: VIDY_API_HEADERS,
+      validateStatus: () => true,
+    })
+    .then(async (res: any) => {
+      if (res?.status !== 200 || !res.data?.seed) return undefined;
+      const ttlMs = Number(res.data?.ttlMs) || 30000;
+      const record = {
+        seed: String(res.data.seed),
+        expiresAt: Date.now() + Math.max(Math.min(ttlMs, 120000) - 5000, 10000),
+      };
+      memSeedCache.set(tmdbId, record);
+      try {
+        if (kvStore && typeof kvStore.set === "function") {
+          await kvStore.set(`${SEED_CACHE_PREFIX}${tmdbId}`, record);
+        }
+      } catch {}
+      return record.seed;
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      inFlightSeeds.delete(tmdbId);
+    });
+
+  inFlightSeeds.set(tmdbId, promise);
+  return promise;
+}
 
 function cap(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -170,6 +242,7 @@ export async function extractVidyStreams({
   imdbId,
   dbBase,
   axios,
+  kvStore,
   signal,
 }: {
   tmdbId: string;
@@ -181,6 +254,7 @@ export async function extractVidyStreams({
   imdbId?: string;
   dbBase: string;
   axios: any;
+  kvStore?: any;
   signal?: AbortSignal;
 }): Promise<{ streams: Stream[]; subtitles: TextTracks }> {
   const mediaIdNum = Number(tmdbId);
@@ -217,14 +291,7 @@ export async function extractVidyStreams({
               imdbId: imdbId || "",
             }));
 
-    const seedPromise = axios
-      .get(`${WE_API}/seed?mediaId=${tmdbId}`, {
-        signal,
-        timeout: 3000,
-        headers: VIDY_API_HEADERS,
-      })
-      .then((res: any) => res.data?.seed as string | undefined)
-      .catch(() => undefined);
+    const seedPromise = getVidySeed(tmdbId, axios, kvStore, signal);
 
     const [meta, seed] = await Promise.all([metaPromise, seedPromise]);
     if (!seed) return { streams: [], subtitles: [] };
@@ -247,7 +314,7 @@ export async function extractVidyStreams({
             params,
             headers: VIDY_API_HEADERS,
             signal,
-            timeout: 3500,
+            timeout: 4500,
             validateStatus: () => true,
           });
           if (res.status !== 200 || typeof res.data !== "string") return null;
@@ -274,10 +341,11 @@ export async function extractVidyStreams({
         seenUrls.add(src.url);
         const qLabel = src.quality ? ` (${src.quality})` : "";
         const isMp4 = src.url.includes(".mp4") || src.url.includes(".mkv");
+        const isMpd = src.url.includes(".mpd");
         streams.push({
           server: `1Flex - ${cap(item.city)}${qLabel}`,
           link: src.url,
-          type: isMp4 ? "mp4" : "m3u8",
+          type: isMpd ? "mpd" : isMp4 ? "mp4" : "m3u8",
           quality: parseQuality(src.quality),
           headers: VIDY_PLAY_HEADERS,
         });

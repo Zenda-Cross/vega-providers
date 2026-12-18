@@ -1,6 +1,7 @@
 import { Stream, ProviderContext, TextTracks } from "../types";
 import { decryptStreamPayload, extractVidukiStreams } from "./crypto";
 import { extractVidyStreams } from "./vidy";
+import { verifyStreams } from "./probe";
 
 const CORE_BASE = "https://core.vidzee.wtf";
 const DB_BASE = "https://db.1flow.st";
@@ -110,22 +111,24 @@ export const getStream = async function ({
     : `${CORE_BASE}/subs/tv/${tmdbId}/${season}/${episode}`;
 
   const subsPromise = axios
-    .get(subsEndpoint, { signal, timeout: 2000, headers })
+    .get(subsEndpoint, { signal, timeout: 2500, headers, validateStatus: () => true })
     .then((res: any) => {
-      if (Array.isArray(res.data)) {
-        return res.data.map((sub: any) => ({
-          title: sub.label || "Unknown",
-          language: sub.label || "en",
-          type: "text/vtt",
-          uri: sub.file,
-        })) as TextTracks;
+      if (Array.isArray(res?.data)) {
+        return res.data
+          .filter((sub: any) => sub?.file)
+          .map((sub: any) => ({
+            title: sub.label || "Unknown",
+            language: sub.label || "en",
+            type: /\.srt(\?|$)/i.test(String(sub.file)) ? "application/x-subrip" : "text/vtt",
+            uri: sub.file,
+          })) as TextTracks;
       }
       return [] as TextTracks;
     })
     .catch(() => [] as TextTracks);
 
-  // 2. Primary: Vidy.st city servers (1flow.st Main 1)
-  const vidyResult = await extractVidyStreams({
+  // 2. Vidy.st city servers (1flow.st Main 1) + verify reachability
+  const vidyPromise = extractVidyStreams({
     tmdbId,
     season: Number(season),
     episode: Number(episode),
@@ -135,32 +138,16 @@ export const getStream = async function ({
     imdbId: parsed.imdbId,
     dbBase: DB_BASE,
     axios,
+    kvStore,
     signal,
-  }).catch(() => ({ streams: [] as Stream[], subtitles: [] as TextTracks }));
+  })
+    .then(async (res) => ({
+      streams: await verifyStreams(res.streams, axios, signal),
+      subtitles: res.subtitles,
+    }))
+    .catch(() => ({ streams: [] as Stream[], subtitles: [] as TextTracks }));
 
-  if (vidyResult.streams.length > 0) {
-    const subtitles =
-      vidyResult.subtitles.length > 0
-        ? vidyResult.subtitles
-        : await Promise.race([
-            subsPromise,
-            new Promise<TextTracks>((resolve) =>
-              setTimeout(() => resolve([] as TextTracks), 600)
-            ),
-          ]).catch(() => [] as TextTracks);
-
-    return vidyResult.streams.map((s) => ({
-      ...s,
-      subtitles:
-        s.subtitles && s.subtitles.length > 0
-          ? s.subtitles
-          : subtitles.length > 0
-          ? subtitles
-          : undefined,
-    }));
-  }
-
-  // 3. Fallback: Native Viduki streams (1flow.st Main 2)
+  // 3. Native Viduki streams (1flow.st Main 2) + unwrap/verify reachability
   const vidukiPromise = extractVidukiStreams({
     tmdbId,
     season: Number(season),
@@ -179,34 +166,13 @@ export const getStream = async function ({
         headers: v.headers,
       }))
     )
+    .then((streams) => verifyStreams(streams, axios, signal))
     .catch(() => [] as Stream[]);
 
-  // Fast-Path: Check native Viduki streams first
-  const vidukiStreams = await vidukiPromise;
-  if (vidukiStreams && vidukiStreams.length > 0) {
-    // Quick race for subtitles (up to 600ms) so stream start is not delayed
-    const subtitles = await Promise.race([
-      subsPromise,
-      new Promise<TextTracks>((resolve) =>
-        setTimeout(() => resolve([] as TextTracks), 600)
-      ),
-    ]).catch(() => [] as TextTracks);
-
-    return vidukiStreams.map((s) => ({
-      ...s,
-      subtitles:
-        s.subtitles && s.subtitles.length > 0
-          ? s.subtitles
-          : subtitles.length > 0
-          ? subtitles
-          : undefined,
-    }));
-  }
-
-  // Fallback Path: Only reached if Viduki has no streams for this title
+  // 4. Vidzee fallback servers (peak, dcloud) + verify reachability
   const vidzeeServers = [
-    { id: "dcloud", name: "1Flex - FastCloud (1080p)" },
-    { id: "tik", name: "1Flex - TikCloud (Backup)" },
+    { id: "peak", name: "1Flex - Peak (1080p)" },
+    { id: "dcloud", name: "1Flex - Dcloud (1080p)" },
   ];
 
   const fetchVidzeeServerStream = async (s: { id: string; name: string }): Promise<Stream | null> => {
@@ -217,9 +183,11 @@ export const getStream = async function ({
 
       const res = await axios.get(streamEndpoint, {
         signal,
-        timeout: 2500,
+        timeout: 3500,
         headers,
+        validateStatus: () => true,
       });
+      if (res.status !== 200 || !res.data) return null;
 
       let streamUrl: string | undefined = res.data?.url;
       const encrypted = res.data?.c;
@@ -232,13 +200,13 @@ export const getStream = async function ({
         return {
           server: s.name,
           link: streamUrl,
-          type: "m3u8",
+          type: streamUrl.includes(".mp4") || streamUrl.includes(".mkv") ? "mp4" : "m3u8",
           quality: "1080",
           headers: {
             Referer: "https://player.vidzee.wtf/",
             Origin: "https://player.vidzee.wtf",
             "User-Agent":
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
           },
         };
       }
@@ -248,17 +216,53 @@ export const getStream = async function ({
 
   const vidzeePromise = Promise.all(
     vidzeeServers.map((s) => fetchVidzeeServerStream(s))
-  ).then((res) => res.filter((s): s is Stream => s !== null));
+  )
+    .then((res) => res.filter((s): s is Stream => s !== null))
+    .then((streams) => verifyStreams(streams, axios, signal))
+    .catch(() => [] as Stream[]);
 
-  const [subtitles, allFallbackStreams] = await Promise.all([subsPromise, vidzeePromise]);
+  const [vidyResult, vidukiStreams, vidzeeStreams] = await Promise.all([
+    vidyPromise,
+    vidukiPromise,
+    vidzeePromise,
+  ]);
 
-  return allFallbackStreams.map((s) => ({
+  const combined: Stream[] = [];
+  const seenLinks = new Set<string>();
+  for (const s of [...vidyResult.streams, ...vidukiStreams, ...vidzeeStreams]) {
+    if (!s?.link || seenLinks.has(s.link)) continue;
+    seenLinks.add(s.link);
+    combined.push(s);
+  }
+
+  if (combined.length === 0) return [];
+
+  const subsTimeout = new Promise<TextTracks>((resolve) => {
+    if (typeof setTimeout === "function") {
+      setTimeout(() => resolve([] as TextTracks), 600);
+    } else {
+      resolve([] as TextTracks);
+    }
+  });
+  const extraSubs = await Promise.race([subsPromise, subsTimeout]).catch(
+    () => [] as TextTracks
+  );
+
+  const mergedSubs: TextTracks = [];
+  const seenSubUris = new Set<string>();
+  for (const sub of [...vidyResult.subtitles, ...extraSubs]) {
+    if (!sub?.uri || seenSubUris.has(sub.uri)) continue;
+    seenSubUris.add(sub.uri);
+    mergedSubs.push(sub);
+  }
+
+  return combined.map((s) => ({
     ...s,
     subtitles:
       s.subtitles && s.subtitles.length > 0
         ? s.subtitles
-        : subtitles.length > 0
-        ? subtitles
+        : mergedSubs.length > 0
+        ? mergedSubs
         : undefined,
   }));
 };
