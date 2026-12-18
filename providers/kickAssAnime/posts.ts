@@ -1,24 +1,47 @@
 import { Post, ProviderContext } from "../types";
+import {
+  DEFAULT_KAA_BASE_URL,
+  KAA_HEADERS,
+  formatPoster,
+  resolveKaaBaseUrl,
+  setCachedKaaOrigin,
+} from "./baseUrl";
 
-const BASE_URL = "https://kaa.lt";
+function mapAnimePosts(list: any[], baseUrl: string): Post[] {
+  if (!Array.isArray(list)) return [];
+  return list.map((item: any) => ({
+    title: item.title_en || item.title || "",
+    link: `${baseUrl}/${item.slug}`,
+    image: formatPoster(item.poster, baseUrl),
+  }));
+}
 
-const headers = {
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
-  Accept: "application/json, text/plain, */*",
-};
-
-function formatPoster(poster?: { hq?: string; sm?: string; url?: string }): string {
-  if (!poster) return "";
-  if (poster.hq) return `${BASE_URL}/image/poster/${poster.hq}.webp`;
-  if (poster.sm) return `${BASE_URL}/image/poster/${poster.sm}.webp`;
-  if (poster.url) return poster.url.startsWith("http") ? poster.url : `${BASE_URL}/${poster.url}`;
-  return "";
+async function postSearch(
+  axios: any,
+  baseUrl: string,
+  query: string,
+  page: number,
+  signal?: AbortSignal,
+) {
+  return axios.post(
+    `${baseUrl}/api/fsearch`,
+    { page, query },
+    {
+      headers: {
+        ...KAA_HEADERS,
+        "Content-Type": "application/json",
+        Origin: baseUrl,
+        Referer: `${baseUrl}/search?q=${encodeURIComponent(query)}`,
+      },
+      signal,
+    },
+  );
 }
 
 export const getPosts = async function ({
   filter,
   page = 1,
+  signal,
   providerContext,
 }: {
   filter: string;
@@ -28,37 +51,32 @@ export const getPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const { axios } = providerContext;
-  let url = `${BASE_URL}${filter}`;
+  const baseUrl = await resolveKaaBaseUrl(axios, signal);
+  let url = `${baseUrl}${filter}`;
 
   if (filter.includes("/api/show/trending")) {
-    url = `${BASE_URL}/api/show/trending?page=${page}`;
+    url = `${baseUrl}/api/show/trending?page=${page}`;
   } else if (filter.includes("/api/show/popular")) {
-    url = `${BASE_URL}/api/show/popular?page=${page}`;
+    url = `${baseUrl}/api/show/popular?page=${page}`;
   } else if (filter.includes("/api/show/recent")) {
     const typeMatch = filter.match(/type=([a-z]+)/);
     const type = typeMatch ? typeMatch[1] : "all";
-    url = `${BASE_URL}/api/show/recent?type=${type}&page=${page}`;
+    url = `${baseUrl}/api/show/recent?type=${type}&page=${page}`;
   } else if (filter.startsWith("/api/anime")) {
-    url = `${BASE_URL}/api/anime?page=${page}`;
+    url = `${baseUrl}/api/anime?page=${page}`;
   } else {
-    // Genre filter
     const encoded = btoa(JSON.stringify({ genres: [filter] }));
-    url = `${BASE_URL}/api/anime?page=${page}&filters=${encoded}`;
+    url = `${baseUrl}/api/anime?page=${page}&filters=${encoded}`;
   }
 
-  const res = await axios.get(url, { headers });
-  const list = res.data?.result || [];
-
-  return list.map((item: any) => ({
-    title: item.title_en || item.title || "",
-    link: `${BASE_URL}/${item.slug}`,
-    image: formatPoster(item.poster),
-  }));
+  const res = await axios.get(url, { headers: KAA_HEADERS, signal });
+  return mapAnimePosts(res.data?.result || [], baseUrl);
 };
 
 export const getSearchPosts = async function ({
   searchQuery,
   page = 1,
+  signal,
   providerContext,
 }: {
   searchQuery: string;
@@ -67,28 +85,33 @@ export const getSearchPosts = async function ({
   signal?: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
+  const query = (searchQuery || "").trim();
+  if (!query) return [];
+
   const { axios } = providerContext;
+  let activeBaseUrl = await resolveKaaBaseUrl(axios, signal);
 
-  const res = await axios.post(
-    `${BASE_URL}/api/fsearch`,
-    {
-      page,
-      query: searchQuery,
-    },
-    {
-      headers: {
-        ...headers,
-        "Content-Type": "application/json",
-        Referer: `${BASE_URL}/search?q=${encodeURIComponent(searchQuery)}`,
-      },
+  try {
+    const res = await postSearch(axios, activeBaseUrl, query, page, signal);
+    return mapAnimePosts(res.data?.result || [], activeBaseUrl);
+  } catch (err: any) {
+    const status = err?.response?.status;
+    if (status && status !== 404 && status !== 405 && (status < 300 || status >= 400)) {
+      throw err;
     }
-  );
 
-  const list = res.data?.result || [];
+    const refreshed = await resolveKaaBaseUrl(axios, signal, true);
+    const fallbackUrl =
+      refreshed && refreshed !== activeBaseUrl
+        ? refreshed
+        : activeBaseUrl !== DEFAULT_KAA_BASE_URL
+          ? DEFAULT_KAA_BASE_URL
+          : "";
+    if (!fallbackUrl) throw err;
 
-  return list.map((item: any) => ({
-    title: item.title_en || item.title || "",
-    link: `${BASE_URL}/${item.slug}`,
-    image: formatPoster(item.poster),
-  }));
+    activeBaseUrl = fallbackUrl;
+    const retryRes = await postSearch(axios, activeBaseUrl, query, page, signal);
+    setCachedKaaOrigin(activeBaseUrl);
+    return mapAnimePosts(retryRes.data?.result || [], activeBaseUrl);
+  }
 };

@@ -1,5 +1,6 @@
 import { Info, Link, ProviderContext } from "../types";
 import { API_BASE, commonHeaders, withKartoonsAuth } from "./headers";
+import { toValidSeason } from "../tracking";
 
 interface ParsedLink {
   type: "show" | "movie";
@@ -128,15 +129,24 @@ export const getMeta = async function ({
     const logo = show.hoverImage || undefined;
 
     const seasons = show.seasons || [];
-    const linkList: Link[] = seasons.map((season: any) => ({
-      title: season.title || `Season ${season.seasonNumber}`,
-      episodesLink: JSON.stringify({
-        showId: show._id || id,
-        seasonId: season._id,
-        seasonNumber: season.seasonNumber,
-        slug: season.slug,
-      }),
-    }));
+    const linkList: Link[] = seasons.map((season: any) => {
+      const seasonNumber = toValidSeason(season.seasonNumber);
+      return {
+        ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+        title: season.title || `Season ${season.seasonNumber}`,
+        episodesLink: JSON.stringify({
+          showId: show._id || id,
+          seasonId: season._id,
+          seasonNumber: season.seasonNumber,
+          slug: season.slug,
+        }),
+      };
+    });
+
+    const tags = Array.isArray(show.tags) ? show.tags : [];
+    const isAnime = tags.some((t: any) => /^anime$/i.test(String(t || "")))
+      ? true
+      : undefined;
 
     return {
       title: show.title || "Show",
@@ -144,9 +154,10 @@ export const getMeta = async function ({
       image: backdrop,
       poster,
       logo,
+      ...(isAnime ? { isAnime: true } : {}),
       imdbId: "",
       type: "series",
-      tags: Array.isArray(show.tags) ? show.tags : [],
+      tags,
       rating: show.rating ? String(show.rating) : "",
       webUrl,
       linkList,

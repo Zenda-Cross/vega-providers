@@ -1,5 +1,6 @@
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
+import { toValidEpisode } from "../tracking";
 
 export const getMeta = async function ({
   link,
@@ -14,16 +15,18 @@ export const getMeta = async function ({
     const url = `${baseUrl}/anime/zoro/info?id=` + link;
     const res = await axios.get(url);
     const data = res.data;
+    const isSeries = data.episodes.length > 0;
     const meta = {
       title: data.title,
       synopsis: data.description,
       image: data.image,
+      isAnime: true,
       tags: [
         data?.type,
         data?.subOrDub === "both" ? "Sub And Dub" : data?.subOrDub,
       ],
       imdbId: "",
-      type: data.episodes.length > 0 ? "series" : "movie",
+      type: isSeries ? "series" : "movie",
     };
     const linkList: Link[] = [];
     const subLinks: Link["directLinks"] = [];
@@ -34,14 +37,19 @@ export const getMeta = async function ({
       const title =
         "Episode " + episode.number + (episode?.isFiller ? " (Filler)" : "");
       const link = episode.id + "$sub";
+      const epNumber = toValidEpisode(episode.number);
       if (link && title) {
         subLinks.push({
+          ...(isSeries && epNumber !== undefined
+            ? { seasonNumber: 1, episodeNumber: epNumber }
+            : {}),
           title,
           link,
         });
       }
     });
     linkList.push({
+      ...(isSeries ? { seasonNumber: 1 } : {}),
       title: meta.title + " (Sub)",
       directLinks: subLinks,
     });
@@ -54,14 +62,19 @@ export const getMeta = async function ({
         const title =
           "Episode " + episode.number + (episode?.isFiller ? " (Filler)" : "");
         const link = episode.id + "$dub";
+        const epNumber = toValidEpisode(episode.number);
         if (link && title) {
           dubLinks.push({
+            ...(isSeries && epNumber !== undefined
+              ? { seasonNumber: 1, episodeNumber: epNumber }
+              : {}),
             title,
             link,
           });
         }
       });
       linkList.push({
+        ...(isSeries ? { seasonNumber: 1 } : {}),
         title: meta.title + " (Dub)",
         directLinks: dubLinks,
       });

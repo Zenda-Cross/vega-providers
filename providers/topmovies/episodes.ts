@@ -6,6 +6,7 @@ import {
   readCinemetaContext,
 } from "../getCinemetaMeta";
 import { enrichEpisodesWithSkipTimings } from "../theintrodb";
+import { annotateEpisodeLinks } from "../tracking";
 
 export const getEpisodes = async function ({
   url,
@@ -54,9 +55,10 @@ export const getEpisodes = async function ({
         });
       }
     });
-    if (!context.imdbId || !context.season) return episodeLinks;
+    const annotated = annotateEpisodeLinks(episodeLinks, context.season);
+    if (!context.imdbId || !context.season) return annotated;
 
-    let enriched = episodeLinks;
+    let enriched = annotated;
     try {
       const cinemeta = await getCinemetaMeta(
         context.imdbId,

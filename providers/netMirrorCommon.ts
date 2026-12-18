@@ -7,6 +7,7 @@ import {
   Stream,
   TextTracks,
 } from "./types";
+import { toValidEpisode, toValidSeason } from "./tracking";
 
 export type NetMirrorOtt = "" | "pv" | "hs";
 
@@ -1762,7 +1763,9 @@ export const netMirrorGetMeta = async ({
         type = "series";
         data.season.forEach((s: any) => {
           const sNum = String(s.s || s.name || "1").replace(/[^0-9]/g, "") || "1";
+          const seasonNumber = toValidSeason(sNum);
           linkList.push({
+            ...(seasonNumber !== undefined ? { seasonNumber } : {}),
             title: `Season ${s.s || s.name || "1"}`,
             episodesLink: `${s.id}|${id}|${prefix}|${encodeURIComponent(title)}|${sNum}`,
           });
@@ -1770,6 +1773,7 @@ export const netMirrorGetMeta = async ({
       } else if (Array.isArray(data.episodes) && data.episodes.length > 0) {
         type = "series";
         linkList.push({
+          seasonNumber: 1,
           title: "Season 1",
           episodesLink: `${id}|${id}|${prefix}|${encodeURIComponent(title)}|1`,
         });
@@ -1893,7 +1897,11 @@ export const netMirrorGetEpisodes = async ({
           const epTitle = episode?.t
             ? `Episode ${epNum}: ${episode.t}`
             : `Episode ${epNum}`;
+          const validSeason = toValidSeason(sNum);
+          const validEpisode = toValidEpisode(episode?.ep != null ? epNum : undefined);
           episodeList.push({
+            ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+            ...(validEpisode !== undefined ? { episodeNumber: validEpisode } : {}),
             title: epTitle,
             link: `${episode?.id}|${prefix}|${encodeURIComponent(seriesTitle)}|${sNum}|${epNum}`,
             description: episode?.ep_desc || undefined,

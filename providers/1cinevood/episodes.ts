@@ -6,6 +6,7 @@ import {
 } from "../getCinemetaMeta";
 import { enrichEpisodesWithSkipTimings } from "../theintrodb";
 import { getWithWAF } from "./helper";
+import { annotateEpisodeLinks } from "../tracking";
 
 const formatEpisodeTitle = (fileName: string): string => {
   try {
@@ -46,8 +47,9 @@ export const getEpisodes = async function ({
     console.log("apiUrl:", apiUrl);
 
     const enrich = async (episodes: EpisodeLink[]): Promise<EpisodeLink[]> => {
-      if (!context.imdbId || !context.season) return episodes;
-      let enriched = episodes;
+      const annotated = annotateEpisodeLinks(episodes, context.season);
+      if (!context.imdbId || !context.season) return annotated;
+      let enriched = annotated;
       try {
         const cinemeta = await getCinemetaMeta(
           context.imdbId,

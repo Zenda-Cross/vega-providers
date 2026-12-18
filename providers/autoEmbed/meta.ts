@@ -9,6 +9,7 @@ import {
 import { enrichEpisodesWithSkipTimings } from "../theintrodb";
 import { EpisodeLink, Info, Link, ProviderContext } from "../types";
 import { throwProviderError } from "../providerErrors";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 function getRequest(link: string): { imdbId: string; type: string } {
   const imdbId = link.match(/tt\d+/)?.[0] || "";
@@ -74,8 +75,12 @@ export const getMeta = async function ({
           }
         }
 
+        const seasonNum = toValidSeason(video.season);
+        const epNum = toValidEpisode(episode);
         const episodes = seasons.get(video.season) || [];
         episodes.push({
+          ...(seasonNum !== undefined ? { seasonNumber: seasonNum } : {}),
+          ...(epNum !== undefined ? { episodeNumber: epNum } : {}),
           title: formatEpisodeTitle(episode, video.name),
           link: createPayload(imdbId, "series", meta, video),
         });
@@ -99,6 +104,7 @@ export const getMeta = async function ({
           );
         }
         linkList.push({
+          ...(toValidSeason(season) !== undefined ? { seasonNumber: toValidSeason(season) } : {}),
           title: `Season ${season}`,
           directLinks,
         });

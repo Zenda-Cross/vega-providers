@@ -1,4 +1,5 @@
 import { formatSeasonLinks } from "../formatSeasonLinks";
+import { annotateLinkList } from "../tracking";
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
@@ -170,7 +171,9 @@ export const getMeta = async function ({
       imdbId: "",
       synopsis: cleanTitle || rawTitle,
       type: isSeries ? "series" : "movie",
-      linkList: formatSeasonLinks(episodes),
+      linkList: annotateLinkList(formatSeasonLinks(episodes), {
+        isMovie: !isSeries,
+      }),
       webUrl: url,
     };
   } catch (error) {

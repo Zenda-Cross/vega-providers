@@ -8,6 +8,7 @@ import {
   getCinemetaSeason,
 } from "../getCinemetaMeta";
 import { throwProviderError } from "../providerErrors";
+import { annotateLinkList } from "../tracking";
 
 // Headers
 const headers = {
@@ -191,7 +192,9 @@ export const getMeta = async function ({
       });
     }
 
-    result.linkList = links;
+    result.linkList = annotateLinkList(links, {
+      isMovie: result.type !== "series",
+    });
     result.webUrl = url;
     const quickDownload = await providerContext.kvStore?.get<boolean>("zeefliz_quickDownload");
     result.quickDownload = Boolean(quickDownload);
@@ -208,11 +211,14 @@ export const getMeta = async function ({
         if (result.type === "series" && cinemeta.type === "series") {
           result.linkList = result.linkList.map((item) => {
             const season =
-              getCinemetaSeason(item.title) || getCinemetaSeason(result.title);
+              item.seasonNumber ??
+              getCinemetaSeason(item.title) ??
+              getCinemetaSeason(result.title);
             if (!season) return item;
             if (item.episodesLink) {
               return {
                 ...item,
+                seasonNumber: season,
                 episodesLink: addCinemetaContext(
                   new URL(item.episodesLink, url).href,
                   imdbId,

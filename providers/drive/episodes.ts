@@ -6,6 +6,7 @@ import {
   readCinemetaContext,
 } from "../getCinemetaMeta";
 import { enrichEpisodesWithSkipTimings } from "../theintrodb";
+import { annotateEpisodeLinks } from "../tracking";
 
 export const getEpisodes = async function ({
   url,
@@ -132,13 +133,13 @@ export const getEpisodes = async function ({
         : [{ title: "Play", link: context.requestUrl }];
     const quickDownload = await providerContext.kvStore?.get<boolean>("drive_quickDownload");
     if (!context.imdbId || !context.season) {
-      return episodes.map((e) => ({
+      return annotateEpisodeLinks(episodes, context.season).map((e) => ({
         ...e,
         quickDownload: quickDownload ?? true,
       }));
     }
 
-    let enrichedEpisodes = episodes;
+    let enrichedEpisodes = annotateEpisodeLinks(episodes, context.season);
     try {
       const cinemeta = await getCinemetaMeta(
         context.imdbId,

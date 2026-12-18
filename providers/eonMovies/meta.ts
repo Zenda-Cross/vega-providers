@@ -1,5 +1,6 @@
 import { formatSeasonLinks } from "../formatSeasonLinks";
 import { getBaseUrl } from "../getBaseUrl";
+import { annotateLinkList, extractConfidentSeason } from "../tracking";
 import { Info, Link, ProviderContext } from "../types";
 
 const providerValue = "eonMovies";
@@ -85,7 +86,10 @@ export async function getMeta({
     type,
     quickDownload: quickDownload ?? true,
     tags: getTags($),
-    linkList: formatSeasonLinks(getDownloadLinks($, baseUrl)),
+    linkList: annotateLinkList(formatSeasonLinks(getDownloadLinks($, baseUrl)), {
+      isMovie: type !== "series",
+      fallbackSeason: extractConfidentSeason(title),
+    }),
     webUrl: url,
   };
 }

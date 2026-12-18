@@ -1,5 +1,6 @@
 import { Info, Link, ProviderContext } from "../types";
 import { apiMovieDetails, parseMediaLink, pickDetails, SERIES_TYPES, seasonLink, playLink } from "./castleCore";
+import { toValidSeason } from "../tracking";
 
 function yearFromTs(ts: any): number | undefined {
   if (!ts) return undefined;
@@ -63,7 +64,9 @@ export const getMeta = async function ({
       for (const s of seasonList) {
         if (!s || !s.movieId) continue;
         const sNum = s.number ?? 1;
+        const validSeason = toValidSeason(sNum);
         links.push({
+          ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
           title:        `Season ${sNum}`,
           episodesLink: seasonLink(s.movieId),
           directLinks:  [],

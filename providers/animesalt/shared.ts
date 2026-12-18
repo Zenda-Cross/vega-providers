@@ -1,5 +1,6 @@
 import { EpisodeLink, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 export const DEFAULT_BASE_URL = "https://animesalt.in";
 
@@ -157,8 +158,10 @@ export function extractRscEpisodes(
   const byNumber = new Map<number, EpisodeLink>();
   for (const item of rawList) {
     const num = Number(item?.number);
+    const epNumber = toValidEpisode(num);
     if (!Number.isFinite(num) || num <= 0) continue;
     if (byNumber.has(num)) continue;
+    const seasonNumber = toValidSeason(item?.season);
 
     const epTitle = typeof item?.title === "string" ? item.title.trim() : "";
     const image =
@@ -171,6 +174,8 @@ export function extractRscEpisodes(
         : undefined;
 
     byNumber.set(num, {
+      ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+      ...(epNumber !== undefined ? { episodeNumber: epNumber } : {}),
       title: epTitle ? `Episode ${num} - ${epTitle}` : `Episode ${num}`,
       link: `${origin}/episode/${animeId}x${num}`,
       ...(image ? { image } : {}),
@@ -209,6 +214,7 @@ export function extractSeriesEpisodesFromHtml(
     const epNum = parseInt(match[2], 10);
     if (!Number.isFinite(epNum) || epNum <= 0 || byNumber.has(epNum)) return;
     byNumber.set(epNum, {
+      episodeNumber: epNum,
       title: `Episode ${epNum}`,
       link: resolveAbsoluteUrl(href, origin),
     });

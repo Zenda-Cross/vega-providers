@@ -77,8 +77,9 @@ export interface Info {
   poster?: string;
   logo?: string;
   synopsis: string;
+  isAnime?: boolean;
   imdbId: string;
-  tmdbId?: string;
+  tmdbId?: number | string;
   type: string;
   quickDownload?: boolean;
   tags?: string[];
@@ -89,6 +90,8 @@ export interface Info {
 }
 // getEpisodeLinks
 export interface EpisodeLink {
+  seasonNumber?: number;
+  episodeNumber?: number;
   title: string;
   link: string;
   description?: string;
@@ -98,11 +101,14 @@ export interface EpisodeLink {
 }
 
 export interface Link {
+  seasonNumber?: number;
   title: string;
   quality?: string;
   episodesLink?: string;
   quickDownload?: boolean;
   directLinks?: {
+    seasonNumber?: number;
+    episodeNumber?: number;
     title: string;
     link: string;
     type?: "movie" | "series";

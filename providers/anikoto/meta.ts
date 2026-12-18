@@ -1,5 +1,6 @@
 import { EpisodeLink, Info, Link, ProviderContext } from "../types";
 import { throwProviderError } from "../providerErrors";
+import { toValidEpisode } from "../tracking";
 
 const BASE_URL = "https://anikototv.bz";
 const ALT_BASE_URL = "https://anikototv.to";
@@ -206,8 +207,12 @@ export const getMeta = async function ({
           const hasSub = $ep(el).attr("data-sub") === "1";
           const hasDub = $ep(el).attr("data-dub") === "1";
           let epTitle = $ep(el).attr("title") || `Episode ${num}`;
+          const epNumber = toValidEpisode(num);
 
           directLinks.push({
+            ...(type === "series" && epNumber !== undefined
+              ? { seasonNumber: 1, episodeNumber: epNumber }
+              : {}),
             title: epTitle,
             link: JSON.stringify({
               slug,
@@ -225,6 +230,7 @@ export const getMeta = async function ({
 
         if (directLinks.length > 0) {
           linkList.push({
+            ...(type === "series" ? { seasonNumber: 1 } : {}),
             title: title,
             directLinks,
           });
@@ -266,6 +272,7 @@ export const getMeta = async function ({
       title,
       synopsis,
       image,
+      isAnime: true,
       imdbId: "",
       type,
       tags: tags.length > 0 ? tags : undefined,

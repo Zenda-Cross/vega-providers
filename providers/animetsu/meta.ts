@@ -1,5 +1,6 @@
 import { Info, Link, ProviderContext } from "../types";
 import { throwProviderError } from "../providerErrors";
+import { extractConfidentSeason, toValidEpisode } from "../tracking";
 
 export const getMeta = async function ({
   link,
@@ -47,6 +48,7 @@ export const getMeta = async function ({
         data.cover_image?.medium ||
         data.cover_image?.small ||
         "",
+      isAnime: true,
       tags: [data?.format, data?.status, ...(data?.genres || [])].filter(
         Boolean,
       ),
@@ -59,11 +61,16 @@ export const getMeta = async function ({
     const seasons = data.seasons;
     if (seasons && seasons.length > 0) {
       await Promise.all(
-        seasons.map(async (season: any) => {
+        seasons.map(async (season: any, idx: number) => {
           const seasonTitle =
             season.title?.english ||
             season.title?.romaji ||
             season.title?.native;
+          const seasonNumber =
+            meta.type === "series"
+              ? extractConfidentSeason(seasonTitle || "") ??
+                (seasons.length === 1 ? 1 : idx + 1)
+              : undefined;
           const directLinks: Link["directLinks"] = [];
 
           try {
@@ -80,7 +87,12 @@ export const getMeta = async function ({
             const episodes = epsRes.data;
             if (episodes && episodes.length > 0) {
               episodes.forEach((ep: any) => {
+                const epNumber = toValidEpisode(ep.ep_num);
                 directLinks.push({
+                  ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+                  ...(meta.type === "series" && epNumber !== undefined
+                    ? { episodeNumber: epNumber }
+                    : {}),
                   title: `Episode ${ep.ep_num}`,
                   link: `${season.id}:${ep.ep_num}`,
                 });
@@ -91,6 +103,8 @@ export const getMeta = async function ({
             const total = season.total_eps || 1;
             for (let i = 1; i <= total; i++) {
               directLinks.push({
+                ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+                ...(meta.type === "series" ? { episodeNumber: i } : {}),
                 title: `Episode ${i}`,
                 link: `${season.id}:${i}`,
               });
@@ -99,6 +113,7 @@ export const getMeta = async function ({
 
           if (directLinks.length > 0) {
             linkList.push({
+              ...(seasonNumber !== undefined ? { seasonNumber } : {}),
               title: seasonTitle || meta.title,
               directLinks,
             });
@@ -111,11 +126,18 @@ export const getMeta = async function ({
       const directLinks: Link["directLinks"] = [];
       for (let i = 1; i <= total; i++) {
         directLinks.push({
+          ...(meta.type === "series"
+            ? { seasonNumber: 1, episodeNumber: i }
+            : {}),
           title: total === 1 ? "Movie" : `Episode ${i}`,
           link: `${link}:${i}`,
         });
       }
-      linkList.push({ title: meta.title, directLinks });
+      linkList.push({
+        ...(meta.type === "series" ? { seasonNumber: 1 } : {}),
+        title: meta.title,
+        directLinks,
+      });
     }
 
     return {

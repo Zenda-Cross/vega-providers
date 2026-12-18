@@ -1,4 +1,5 @@
 import { formatSeasonLinks } from "../formatSeasonLinks";
+import { annotateLinkList } from "../tracking";
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
@@ -164,7 +165,10 @@ export const getMeta = async function ({
         uniqueLinks.set(href, link);
       }
     });
-    result.linkList = formatSeasonLinks(Array.from(uniqueLinks.values()));
+    result.linkList = annotateLinkList(
+      formatSeasonLinks(Array.from(uniqueLinks.values())),
+      { isMovie: result.type !== "series" },
+    );
     result.webUrl = url;
     const quickDownload = await providerContext.kvStore?.get<boolean>("movies4u_quickDownload");
     result.quickDownload = quickDownload ?? true;
@@ -181,13 +185,14 @@ export const getMeta = async function ({
         if (result.type === "series" && cinemeta.type === "series") {
           result.linkList = result.linkList.map((item) => {
             if (!item.episodesLink) return item;
-            const season =
-              getCinemetaSeason(item.title) ||
-              getCinemetaSeason(infoParagraph) ||
-              getCinemetaSeason(rawTitle);
+            const season = item.seasonNumber ?? getCinemetaSeason(item.title) ?? getCinemetaSeason(infoParagraph) ?? getCinemetaSeason(rawTitle);
+
+
+
             if (!season) return item;
             return {
               ...item,
+              seasonNumber: season,
               episodesLink: addCinemetaContext(
                 new URL(item.episodesLink, url).href,
                 imdbId,

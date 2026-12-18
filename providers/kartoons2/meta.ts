@@ -1,5 +1,6 @@
 // meta.ts
 import { Info, Link, ProviderContext } from "../types";
+import { toValidSeason } from "../tracking";
 
 const BASE_URL = "https://cd2735efc006-orangestream.baby-beamup.club";
 
@@ -77,6 +78,9 @@ export const getMeta = async function ({
       buckets.length <= 1
         ? [
             {
+              ...(buckets[0]?.season > 0 && toValidSeason(buckets[0].season) !== undefined
+                ? { seasonNumber: toValidSeason(buckets[0].season) }
+                : {}),
               title:
                 buckets[0]?.season > 0
                   ? `Season ${buckets[0].season} · ${buckets[0].videos.length} eps`
@@ -85,16 +89,27 @@ export const getMeta = async function ({
               episodesLink: `${type}::${id}::t=all`,
             } as Link,
           ]
-        : buckets.map(b => ({
-            title: `Season ${b.season} · ${b.videos.length} eps`,
-            quality: "",
-            episodesLink: `${type}::${id}::s=${b.season}`,
-          })) as Link[];
+        : buckets.map(b => {
+            const seasonNumber = toValidSeason(b.season);
+            return {
+              ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+              title: `Season ${b.season} · ${b.videos.length} eps`,
+              quality: "",
+              episodesLink: `${type}::${id}::s=${b.season}`,
+            };
+          }) as Link[];
+
+    const isAnime =
+      type === "anime" ||
+      (Array.isArray(meta.genres) && meta.genres.some((g: any) => /^anime$/i.test(String(g || ""))))
+        ? true
+        : undefined;
 
     return {
       title: meta.name ?? "",
       synopsis: meta.description ?? "",
       image: meta.poster ?? meta.background ?? "",
+      ...(isAnime ? { isAnime: true } : {}),
       imdbId: /^tt\d+$/i.test(meta.imdb_id ?? "") ? meta.imdb_id : "",
       type: "series",
       linkList,

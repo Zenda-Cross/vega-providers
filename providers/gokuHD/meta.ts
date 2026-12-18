@@ -1,5 +1,6 @@
 import { getBaseUrl } from "../getBaseUrl";
 import { Info, Link, ProviderContext } from "../types";
+import { annotateLinkList, extractConfidentSeason } from "../tracking";
 
 const providerValue = "gokuHD";
 
@@ -116,15 +117,25 @@ export const getMeta = async function ({
       });
     });
 
+  const isAnime =
+    /anime\s*series|anime\s*info/i.test(pageText) ||
+    tags.some((t) => /^anime$/i.test(t))
+      ? true
+      : undefined;
+
   return {
     title,
     image,
     synopsis,
+    ...(isAnime ? { isAnime: true } : {}),
     imdbId,
     type,
     tags,
     rating,
-    linkList: links,
+    linkList: annotateLinkList(links, {
+      isMovie: type !== "series",
+      fallbackSeason: extractConfidentSeason(title),
+    }),
     webUrl: pageUrl,
   };
 };

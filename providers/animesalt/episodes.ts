@@ -1,4 +1,5 @@
 import { EpisodeLink, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 import {
   buildHtmlHeaders,
   extractSeriesEpisodesFromHtml,
@@ -167,7 +168,11 @@ export const getEpisodes = async function ({
             );
             if (!info) return;
             if (targetSeason && info.season !== targetSeason) return;
+            const sNum = toValidSeason(info.season);
+            const eNum = toValidEpisode(info.episode);
             episodes.push({
+              ...(sNum !== undefined ? { seasonNumber: sNum } : {}),
+              ...(eNum !== undefined ? { episodeNumber: eNum } : {}),
               title: `Episode ${info.episode}`,
               link: resolveAbsoluteUrl(href, pageUrl),
             });
@@ -190,7 +195,11 @@ export const getEpisodes = async function ({
         );
         if (!info) return;
         if (targetSeason && info.season !== targetSeason) return;
+        const sNum = toValidSeason(info.season);
+        const eNum = toValidEpisode(info.episode);
         episodes.push({
+          ...(sNum !== undefined ? { seasonNumber: sNum } : {}),
+          ...(eNum !== undefined ? { episodeNumber: eNum } : {}),
           title: `Episode ${info.episode}`,
           link: resolveAbsoluteUrl(href, pageUrl),
         });

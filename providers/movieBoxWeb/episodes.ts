@@ -1,6 +1,7 @@
 import { EpisodeLink, ProviderContext } from "../types";
 import { decodeLink, encodeLink } from "./utils";
 import { throwProviderError } from "../providerErrors";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 export const getEpisodes = async function ({
   url,
@@ -43,7 +44,11 @@ export const getEpisodes = async function ({
           continue;
         }
 
+        const validSeason = toValidSeason(seasonNumber);
+        const validEpisode = toValidEpisode(episode);
         episodes.push({
+          ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+          ...(validEpisode !== undefined ? { episodeNumber: validEpisode } : {}),
           title: `S${String(seasonNumber).padStart(2, "0")} E${String(episode).padStart(2, "0")}`,
           link: encodeLink({
             ...playback,

@@ -1,6 +1,7 @@
 import { EpisodeLink, ProviderContext } from "../types";
 import { API_BASE, commonHeaders, withKartoonsAuth } from "./headers";
 import { throwProviderError } from "../providerErrors";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 export const getEpisodes = async function ({
   url,
@@ -15,12 +16,14 @@ export const getEpisodes = async function ({
     let showId = "";
     let seasonId = "";
     let seasonSlug = "";
+    let seasonNumber: number | undefined;
 
     if (url.startsWith("{")) {
       try {
         const parsed = JSON.parse(url);
         showId = parsed.showId;
         seasonId = parsed.seasonId;
+        seasonNumber = toValidSeason(parsed.seasonNumber);
         seasonSlug = parsed.slug || (parsed.seasonNumber ? `season-${parsed.seasonNumber}` : "");
       } catch {}
     }
@@ -49,6 +52,7 @@ export const getEpisodes = async function ({
           seasons.find((s: any) => s.slug === seasonSlug || `season-${s.seasonNumber}` === seasonSlug) ||
           seasons[0];
         seasonId = matchedSeason?._id || "";
+        seasonNumber = toValidSeason(matchedSeason?.seasonNumber);
         seasonSlug = matchedSeason?.slug || `season-${matchedSeason?.seasonNumber || 1}`;
       }
     }
@@ -73,6 +77,8 @@ export const getEpisodes = async function ({
 
     for (const ep of episodes) {
       const epNum = ep.episodeNumber ?? "";
+      const validEpisode = toValidEpisode(ep.episodeNumber);
+      const validSeason = seasonNumber ?? toValidSeason(ep.seasonNumber);
       const epTitle = ep.title ? `Episode ${epNum}: ${ep.title}` : `Episode ${epNum}`;
 
       const descParts: string[] = [];
@@ -84,6 +90,8 @@ export const getEpisodes = async function ({
       }
 
       episodeLinks.push({
+        ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+        ...(validEpisode !== undefined ? { episodeNumber: validEpisode } : {}),
         title: epTitle,
         link: JSON.stringify({
           type: "episode",

@@ -1,5 +1,6 @@
 import { EpisodeLink, ProviderContext } from "../types";
 import { apiMovieDetails, parseSeasonLink, pickDetails, playLink } from "./castleCore";
+import { toValidEpisode } from "../tracking";
 
 export const getEpisodes = async function ({
   url,
@@ -23,8 +24,10 @@ export const getEpisodes = async function ({
     episodes.forEach((ep: any, i: number) => {
       if (!ep?.id) return;
       const num  = ep.number ?? (i + 1);
+      const validEpisode = toValidEpisode(ep.number ?? i + 1);
       const name = ep.title || `Episode ${num}`;
       out.push({
+        ...(validEpisode !== undefined ? { episodeNumber: validEpisode } : {}),
         title: `${num}. ${name}`,
         link:  playLink(ownerId, ep.id),
       });

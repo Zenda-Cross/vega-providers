@@ -6,6 +6,7 @@ import {
   CinemetaMeta,
   enrichCinemetaEpisodes,
 } from "../getCinemetaMeta";
+import { annotateEpisodeLinks, toValidSeason } from "../tracking";
 
 const headers = {
   Accept:
@@ -317,10 +318,14 @@ export const getMeta = async function ({
           const eps = langMap.get(lang)!;
 
           /* ★ Cinemeta episode enrichment (same helper as Vega) */
+          const annotatedEps = annotateEpisodeLinks(
+            eps,
+            seasonNumber ?? undefined,
+          );
           const enrichedEps =
             seasonNumber !== null && videos.length > 0
-              ? enrichCinemetaEpisodes(eps, videos, seasonNumber)
-              : eps;
+              ? enrichCinemetaEpisodes(annotatedEps, videos, seasonNumber)
+              : annotatedEps;
 
           const entryTitle =
             seasonNumber !== null
@@ -329,7 +334,9 @@ export const getMeta = async function ({
                 : `Season ${seasonNumber} · ${lang}`
               : lang;
 
+          const validSeason = toValidSeason(seasonNumber);
           linkList.push({
+            ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
             title: entryTitle,
             quality: "auto",
             directLinks: enrichedEps,
@@ -395,6 +402,7 @@ export const getMeta = async function ({
       title,
       synopsis,
       image,
+      isAnime: true,
       imdbId,
       type,
       linkList,

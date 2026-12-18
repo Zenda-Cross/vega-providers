@@ -13,6 +13,7 @@ import {
 } from "../aniskip";
 import { EpisodeLink, Info, Link, ProviderContext } from "../types";
 import { throwProviderError } from "../providerErrors";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 function createCinemetaPayload(
   imdbId: string,
@@ -69,8 +70,12 @@ async function getCinemetaInfo(
         }
       }
 
+      const seasonNum = toValidSeason(video.season);
+      const epNum = toValidEpisode(episode);
       const episodes = seasons.get(video.season) || [];
       episodes.push({
+        ...(seasonNum !== undefined ? { seasonNumber: seasonNum } : {}),
+        ...(epNum !== undefined ? { episodeNumber: epNum } : {}),
         title: formatEpisodeTitle(episode, video.name),
         link: createCinemetaPayload(imdbId, "series", meta, video),
       });
@@ -96,6 +101,7 @@ async function getCinemetaInfo(
         );
       }
       linkList.push({
+        ...(toValidSeason(season) !== undefined ? { seasonNumber: toValidSeason(season) } : {}),
         title: `Season ${season}`,
         directLinks,
       });
@@ -119,6 +125,7 @@ async function getCinemetaInfo(
       synopsis: meta.description || "",
       image: meta.background || meta.poster || "",
       poster: meta.poster || "",
+      isAnime: true,
       imdbId: imdbId || meta.imdb_id || "",
       type,
       linkList,
@@ -191,8 +198,12 @@ async function getKitsuInfo(
         : `Episode ${episode}`;
       const imdbId = video.imdb_id || meta.imdb_id || "";
 
+      const seasonNum = toValidSeason(season);
+      const epNum = toValidEpisode(episode);
       const episodes = seasons.get(season) || [];
       episodes.push({
+        ...(seasonNum !== undefined ? { seasonNumber: seasonNum } : {}),
+        ...(epNum !== undefined ? { episodeNumber: epNum } : {}),
         title: epTitle,
         link: JSON.stringify({
           title: meta.name,
@@ -240,6 +251,7 @@ async function getKitsuInfo(
       }
 
       linkList.push({
+        ...(toValidSeason(season) !== undefined ? { seasonNumber: toValidSeason(season) } : {}),
         title: `Season ${season}`,
         directLinks,
       });
@@ -252,6 +264,7 @@ async function getKitsuInfo(
     image: meta.background || meta.poster || "",
     poster: meta.poster || "",
     logo: meta.logo || undefined,
+    isAnime: true,
     imdbId: meta.imdb_id || "",
     type: isMovie ? "movie" : "series",
     tags: meta.genres,

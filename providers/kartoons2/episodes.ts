@@ -1,5 +1,6 @@
 // episodes.ts
 import { EpisodeLink, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 const BASE_URL = "https://cd2735efc006-orangestream.baby-beamup.club";
 
@@ -47,17 +48,21 @@ export const getEpisodes = async function ({
 
     // ─── Map to EpisodeLink ───────────────────────────────────
     const episodes: EpisodeLink[] = videos
-      .map(v => ({
-        title:
-          v?.title ||
-          (v?.season != null && v?.episode != null
-            ? `S${v.season}E${v.episode}`
-            : "Episode"),
-        // Each episode's link goes straight into /stream/{type}/{id}
-        link: `${type}::${v?.id ?? ""}`,
-        season: v?.season,
-        episode: v?.episode,
-      }))
+      .map(v => {
+        const seasonNumber = toValidSeason(v?.season);
+        const episodeNumber = toValidEpisode(v?.episode);
+        return {
+          ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+          ...(episodeNumber !== undefined ? { episodeNumber } : {}),
+          title:
+            v?.title ||
+            (v?.season != null && v?.episode != null
+              ? `S${v.season}E${v.episode}`
+              : "Episode"),
+          // Each episode's link goes straight into /stream/{type}/{id}
+          link: `${type}::${v?.id ?? ""}`,
+        };
+      })
       .filter(e => !!e.link.replace(/^[^:]+::/, ""));
 
     return episodes;

@@ -1,5 +1,6 @@
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
+import { extractConfidentSeason, toValidEpisode } from "../tracking";
 
 const DEFAULT_BASE_URL = "https://asianc.id";
 
@@ -141,6 +142,10 @@ export const getMeta = async function ({
     // AsianC lists newest episode first, reverse so episode 1 is first
     episodeElements.reverse();
 
+    const seriesSeason = !isMovie
+      ? extractConfidentSeason(title || "") ?? 1
+      : undefined;
+
     episodeElements.forEach((ep, index) => {
       const epUrl = ep.href.startsWith("http")
         ? ep.href
@@ -158,7 +163,13 @@ export const getMeta = async function ({
         displayTitle += ` (${ep.type})`;
       }
 
+      const episodeNumber = !isMovie
+        ? toValidEpisode(epNumMatch ? epNumMatch[1] : index + 1)
+        : undefined;
+
       subLinks.push({
+        ...(seriesSeason !== undefined ? { seasonNumber: seriesSeason } : {}),
+        ...(episodeNumber !== undefined ? { episodeNumber } : {}),
         title: displayTitle,
         link: epUrl,
         type: mediaType,
@@ -167,6 +178,7 @@ export const getMeta = async function ({
 
     const linkList: Link[] = [
       {
+        ...(seriesSeason !== undefined ? { seasonNumber: seriesSeason } : {}),
         title: isMovie ? "Movie" : title || "Episodes",
         directLinks: subLinks,
       },

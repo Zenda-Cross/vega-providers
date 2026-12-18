@@ -10,6 +10,7 @@ import {
   getCinemetaSeason,
 } from "../getCinemetaMeta";
 import { enrichEpisodesWithSkipTimings } from "../theintrodb";
+import { annotateLinkList } from "../tracking";
 
 async function getWithWAF(
   url: string,
@@ -250,7 +251,9 @@ export const getMeta = async function ({
       imdbId: imdbId || "",
       type,
       quickDownload: quickDownload ?? true,
-      linkList: formatSeasonLinks(links),
+      linkList: annotateLinkList(formatSeasonLinks(links), {
+        isMovie: type !== "series",
+      }),
       webUrl: url,
     };
     if (!imdbId) return websiteInfo;
@@ -263,7 +266,9 @@ export const getMeta = async function ({
           websiteInfo.linkList = await Promise.all(
             websiteInfo.linkList.map(async (item) => {
               const season =
-                getCinemetaSeason(item.title) || getCinemetaSeason(title);
+                item.seasonNumber ??
+                getCinemetaSeason(item.title) ??
+                getCinemetaSeason(title);
               if (!season) return item;
               if (item.directLinks) {
                 let enriched = enrichCinemetaEpisodes(
@@ -285,12 +290,14 @@ export const getMeta = async function ({
                 }
                 return {
                   ...item,
+                  seasonNumber: season,
                   directLinks: enriched,
                 };
               }
               if (item.episodesLink) {
                 return {
                   ...item,
+                  seasonNumber: season,
                   episodesLink: addCinemetaContext(
                     new URL(item.episodesLink, url).href,
                     imdbId,

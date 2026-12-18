@@ -1,5 +1,6 @@
 import { EpisodeLink, ProviderContext } from "../types";
 import { getJson, makeRef } from "./bridge";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 /**
  * Loads one season of a long-running show on demand.
@@ -26,11 +27,15 @@ export const getEpisodes = async function ({
   const episodes = videos
     .filter(video => (Number(video.season) || 1) === season)
     .sort((a, b) => (Number(a.episode) || 0) - (Number(b.episode) || 0));
+  const validSeason = toValidSeason(season);
   return episodes.map((video, index) => {
     const episode = Number(video.episode);
-    const number = Number.isFinite(episode) && episode > 0 ? episode : index + 1;
+    const validEpisode = toValidEpisode(video.episode);
+    const number = validEpisode ?? index + 1;
     const name = String(video.title || "").trim();
     return {
+      ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+      ...(validEpisode !== undefined ? { episodeNumber: validEpisode } : {}),
       title: `E${number}${name ? " " + name : ""}`,
       link: makeRef(type, video.id),
       ...(typeof video.thumbnail === "string" && video.thumbnail ? { image: video.thumbnail } : {}),

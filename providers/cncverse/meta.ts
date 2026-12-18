@@ -1,4 +1,5 @@
 import { Info, Link, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 import {
   findImdbId,
   getBridge,
@@ -83,17 +84,28 @@ export const getMeta = async function ({
         return ea - eb;
       });
       const seasonTitle = `Season ${season}`;
+      const validSeason = toValidSeason(season);
       if (videos.length <= DIRECT_LINK_LIMIT) {
         return {
+          ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
           title: seasonTitle,
-          directLinks: episodes.map((video, index) => ({
-            title: episodeLabel(video, index),
-            link: makeRef(type, video.id),
-            type: "series" as const,
-          })),
+          directLinks: episodes.map((video, index) => {
+            const epNum = toValidEpisode(video?.episode);
+            return {
+              ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+              ...(epNum !== undefined ? { episodeNumber: epNum } : {}),
+              title: episodeLabel(video, index),
+              link: makeRef(type, video.id),
+              type: "series" as const,
+            };
+          }),
         };
       }
-      return { title: seasonTitle, episodesLink: `ep|${type}|${id}|${season}` };
+      return {
+        ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+        title: seasonTitle,
+        episodesLink: `ep|${type}|${id}|${season}`,
+      };
     });
   } else {
     infoType = "movie";
@@ -107,11 +119,18 @@ export const getMeta = async function ({
 
   const synopsis = String(meta?.description || "").trim() || (live ? `Watch ${title} live.` : "");
 
+  const isAnime =
+    type === "anime" ||
+    Boolean(meta?.animeType) ||
+    genres.some((g) => /^anime$/i.test(g)) ||
+    undefined;
+
   return {
     title,
     image,
     poster,
     synopsis,
+    ...(isAnime ? { isAnime: true } : {}),
     imdbId: findImdbId(meta || {}, videos),
     type: infoType,
     tags: live ? ["Live TV", ...genres] : genres,

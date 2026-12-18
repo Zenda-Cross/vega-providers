@@ -1,4 +1,5 @@
 import { formatSeasonLinks } from "../formatSeasonLinks";
+import { annotateLinkList } from "../tracking";
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
@@ -80,7 +81,9 @@ export const getMeta = async function ({
       }
     });
     const imdbId = meta.imdbId;
-    meta.linkList = formatSeasonLinks(links);
+    meta.linkList = annotateLinkList(formatSeasonLinks(links), {
+      isMovie: meta.type !== "series",
+    });
     if (!imdbId) return meta;
 
     try {
@@ -89,11 +92,16 @@ export const getMeta = async function ({
         if (meta.type === "series" && cinemeta.type === "series") {
           meta.linkList = meta.linkList.map((item) => {
             if (!item.episodesLink) return item;
-            const season =
-              getCinemetaSeason(item.title) || getCinemetaSeason(meta.title);
+            const season = item.seasonNumber ?? getCinemetaSeason(item.title) ?? getCinemetaSeason(meta.title);
             if (!season) return item;
+
+
+
+
+
             return {
               ...item,
+              seasonNumber: season,
               episodesLink: addCinemetaContext(
                 new URL(item.episodesLink, url).href,
                 imdbId,

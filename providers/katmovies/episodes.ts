@@ -6,6 +6,7 @@ import {
   readCinemetaContext,
 } from "../getCinemetaMeta";
 import { enrichEpisodesWithSkipTimings } from "../theintrodb";
+import { annotateEpisodeLinks } from "../tracking";
 
 async function getWithWAF(
   url: string,
@@ -55,14 +56,15 @@ export const getEpisodes = async function ({
     const requestUrl = context.requestUrl;
     const finish = async (): Promise<EpisodeLink[]> => {
       const quickDownload = await providerContext.kvStore?.get<boolean>("katmovies_quickDownload");
+      const annotated = annotateEpisodeLinks(episodesLink, context.season);
       if (!context.imdbId || !context.season) {
-        return episodesLink.map((e) => ({
+        return annotated.map((e) => ({
           ...e,
           quickDownload: quickDownload ?? true,
         }));
       }
       try {
-        let enriched = episodesLink;
+        let enriched = annotated;
         const cinemeta = await getCinemetaMeta(
           context.imdbId,
           "series",
@@ -70,7 +72,7 @@ export const getEpisodes = async function ({
         );
         if (cinemeta) {
           enriched = enrichCinemetaEpisodes(
-            episodesLink,
+            annotated,
             cinemeta.videos || [],
             context.season,
           );
@@ -93,7 +95,7 @@ export const getEpisodes = async function ({
           quickDownload: quickDownload ?? true,
         }));
       } catch {
-        return episodesLink.map((e) => ({
+        return annotated.map((e) => ({
           ...e,
           quickDownload: quickDownload ?? true,
         }));

@@ -1,4 +1,11 @@
 import { EpisodeLink, Info, ProviderContext } from "./types";
+import {
+  extractConfidentEpisode,
+  extractConfidentSeason,
+  toValidEpisode,
+  toValidSeason,
+  withEpisodeTracking,
+} from "./tracking";
 
 export type CinemetaVideo = {
   id?: string;
@@ -161,19 +168,7 @@ export function applyCinemetaMeta(info: Info, meta?: CinemetaMeta | null): Info 
 }
 
 export function getCinemetaSeason(value: string): number | undefined {
-  if (
-    /\bseason\s*:?\s*\d{1,2}\s*[-–&/]\s*(?:season\s*:?\s*)?\d{1,2}\b/i.test(
-      value,
-    )
-  ) {
-    return undefined;
-  }
-  const matches = [
-    ...value.matchAll(/\bseason\s*:?\s*(\d{1,2})\b/gi),
-    ...value.matchAll(/\bs(\d{1,2})(?=\s*e\d|\b)/gi),
-  ].map((match) => Number(match[1]));
-  const seasons = [...new Set(matches.filter((season) => season > 0))];
-  return seasons.length === 1 ? seasons[0] : undefined;
+  return extractConfidentSeason(value);
 }
 
 export function addCinemetaContext(
@@ -241,29 +236,7 @@ export function formatEpisodeTitle(
 }
 
 export function getEpisodeNumber(title: string, season: number): number | undefined {
-  if (
-    /\b(?:e\d+|episodes?\s*:?\s*\d+)\s*(?:[-–,&/]|\band\b)\s*(?:e|episodes?\s*:?\s*)?\d+/i.test(
-      title,
-    )
-  ) {
-    return undefined;
-  }
-
-  const explicitSeasons = [
-    ...title.matchAll(/\bseason\s*:?\s*(\d{1,2})\b/gi),
-    ...title.matchAll(/\bs(\d{1,2})\s*e\d{1,3}\b/gi),
-  ].map((match) => Number(match[1]));
-  if (explicitSeasons.some((value) => value !== season)) return undefined;
-
-  const matches = [
-    ...title.matchAll(/\bs\d{1,2}\s*e(\d{1,3})\b/gi),
-    ...title.matchAll(/\bepisodes?\s*:?\s*(\d{1,3})\b/gi),
-    ...title.matchAll(/\bep\s*\.?:?\s*(\d{1,3})\b/gi),
-    ...title.matchAll(/\be(\d{1,3})\b/gi),
-    ...title.matchAll(/^\s*(\d{1,3})\s*[.:-]\s*/gi),
-  ].map((match) => Number(match[1]));
-  const episodes = [...new Set(matches.filter((episode) => episode > 0))];
-  return episodes.length === 1 ? episodes[0] : undefined;
+  return extractConfidentEpisode(title, season).episodeNumber;
 }
 
 export function enrichCinemetaEpisodes<T extends EpisodeLink>(
@@ -271,14 +244,24 @@ export function enrichCinemetaEpisodes<T extends EpisodeLink>(
   videos?: CinemetaVideo[] | null,
   season?: number,
 ): T[] {
-  if (!videos || !Array.isArray(videos) || videos.length === 0 || !season) {
-    return episodes;
+  const validSeason = toValidSeason(season);
+  const baseEpisodes = episodes.map((episode) => {
+    const epNum =
+      toValidEpisode(episode.episodeNumber) ??
+      (validSeason !== undefined
+        ? getEpisodeNumber(episode.title, validSeason)
+        : extractConfidentEpisode(episode.title).episodeNumber);
+    return withEpisodeTracking(episode, validSeason, epNum);
+  });
+
+  if (!videos || !Array.isArray(videos) || videos.length === 0 || !validSeason) {
+    return baseEpisodes;
   }
   const videosByEpisode = new Map<number, CinemetaVideo>();
   let hasDuplicateVideo = false;
   for (const video of videos) {
     const episode = video.episode ?? video.number;
-    if (video.season !== season || !episode) continue;
+    if (video.season !== validSeason || !episode) continue;
     if (videosByEpisode.has(episode)) {
       hasDuplicateVideo = true;
       continue;
@@ -286,8 +269,10 @@ export function enrichCinemetaEpisodes<T extends EpisodeLink>(
     videosByEpisode.set(episode, video);
   }
 
-  const matched = episodes.map((episode) => {
-    const episodeNumber = getEpisodeNumber(episode.title, season);
+  const matched = baseEpisodes.map((episode) => {
+    const episodeNumber =
+      toValidEpisode(episode.episodeNumber) ??
+      getEpisodeNumber(episode.title, validSeason);
     const video = episodeNumber
       ? videosByEpisode.get(episodeNumber)
       : undefined;
@@ -296,11 +281,11 @@ export function enrichCinemetaEpisodes<T extends EpisodeLink>(
   });
   const numbers = matched.map(({ episodeNumber }) => episodeNumber);
   const allMatched =
-    episodes.length > 0 &&
+    baseEpisodes.length > 0 &&
     !hasDuplicateVideo &&
     matched.every(({ video }) => Boolean(video)) &&
     new Set(numbers).size === numbers.length;
-  if (!allMatched) return episodes;
+  if (!allMatched) return baseEpisodes;
 
   return matched.map(({ episode, video, description }) => ({
     ...episode,

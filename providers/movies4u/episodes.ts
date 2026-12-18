@@ -6,6 +6,7 @@ import {
   readCinemetaContext,
 } from "../getCinemetaMeta";
 import { enrichEpisodesWithSkipTimings } from "../theintrodb";
+import { annotateEpisodeLinks } from "../tracking";
 
 // यहाँ `getEpisodes` फ़ंक्शन मान रहा है कि यह उस पेज को स्क्रैप कर रहा है
 // जो 'Download Links' बटन से प्राप्त हुआ है (जैसे m4ulinks.com/number/42882)
@@ -108,8 +109,12 @@ export const getEpisodes = async function ({
         episodeMap.set(activeTitle, { link: target, priority });
       }
     });
-    const episodes: EpisodeLink[] = Array.from(episodeMap.entries()).map(
-      ([title, entry]) => ({ title, link: entry.link }),
+    const episodes: EpisodeLink[] = annotateEpisodeLinks(
+      Array.from(episodeMap.entries()).map(([title, entry]) => ({
+        title,
+        link: entry.link,
+      })),
+      context.season,
     );
 
     const quickDownload = await providerContext.kvStore?.get<boolean>("movies4u_quickDownload");

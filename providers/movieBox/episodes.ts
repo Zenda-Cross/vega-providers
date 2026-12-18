@@ -1,4 +1,5 @@
 import { EpisodeLink, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 export const getEpisodes = async function ({
   url,
@@ -22,8 +23,12 @@ export const getEpisodes = async function ({
         ? `S-${item?.se} E-${item?.ep}`
         : item?.title || "";
       const episodesLink = item?.resourceLink || "";
+      const seasonNumber = toValidSeason(item?.se);
+      const episodeNumber = toValidEpisode(item?.ep);
       if (episodesLink) {
         episodeLinks.push({
+          ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+          ...(episodeNumber !== undefined ? { episodeNumber } : {}),
           title: seriesTitle.trim(),
           link: JSON.stringify({
             url: episodesLink,

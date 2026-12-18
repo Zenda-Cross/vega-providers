@@ -1,4 +1,5 @@
 import { Info, Link, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 const headers = {
   Accept:
@@ -197,6 +198,8 @@ export const getMeta = async function ({
     const links: Link[] = [];
     const movieTitle = result.title;
 
+    const isAnime = result.type === "anime" ? true : undefined;
+    if (isAnime) result.isAnime = true;
     const hasEpisodeGrid = $("#mlbdEpisodeDownloadGrid .ep-card").length > 0;
     // ★ Now includes "anime" alongside "series" and "drama"
     const isSeries =
@@ -332,11 +335,17 @@ export const getMeta = async function ({
         return a.sortOrder - b.sortOrder;
       });
 
-      const directLinks = items.map((it) => ({
-        title: it.episodeLabel,
-        link: it.url,
-        type: (result.type === "movie" ? "movie" : "series") as "movie" | "series",
-      }));
+      const directLinks: NonNullable<Link["directLinks"]> = items.map((it) => {
+        const sNum = toValidSeason(it.seasonNum);
+        const eNum = toValidEpisode(it.epNum);
+        return {
+          ...(sNum !== undefined ? { seasonNumber: sNum } : {}),
+          ...(eNum !== undefined ? { episodeNumber: eNum } : {}),
+          title: it.episodeLabel,
+          link: it.url,
+          type: (result.type === "movie" ? "movie" : "series") as "movie" | "series",
+        };
+      });
 
       const bundle = bundleGroups[quality];
       if (bundle) {

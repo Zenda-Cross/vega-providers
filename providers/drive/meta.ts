@@ -8,6 +8,7 @@ import {
   getCinemetaMeta,
   getCinemetaSeason,
 } from "../getCinemetaMeta";
+import { annotateLinkList } from "../tracking";
 
 export const getMeta = async function ({
   link,
@@ -145,7 +146,9 @@ export const getMeta = async function ({
       imdbId: imdbId || "",
       type,
       quickDownload: quickDownload ?? true,
-      linkList: formatSeasonLinks(links),
+      linkList: annotateLinkList(formatSeasonLinks(links), {
+        isMovie: type !== "series",
+      }),
       webUrl: url,
     };
 
@@ -157,10 +160,11 @@ export const getMeta = async function ({
         if (type === "series" && cinemeta.type === "series") {
           websiteInfo.linkList = websiteInfo.linkList.map((item) => {
             if (!item.episodesLink) return item;
-            const season = getCinemetaSeason(item.title);
+            const season = item.seasonNumber ?? getCinemetaSeason(item.title);
             if (!season) return item;
             return {
               ...item,
+              seasonNumber: season,
               episodesLink: addCinemetaContext(
                 new URL(item.episodesLink, url).href,
                 imdbId,

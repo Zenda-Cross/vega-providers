@@ -1,4 +1,5 @@
 import { Info, Link, ProviderContext } from "../types";
+import { extractConfidentSeason, toValidEpisode } from "../tracking";
 
 export const getMeta = async function ({
   link,
@@ -29,11 +30,18 @@ export const getMeta = async function ({
       ? data.episodes.slice().reverse()
       : [];
 
+    const seasonNumber = !isMovie
+      ? extractConfidentSeason(data?.title || "") ?? 1
+      : undefined;
+
     episodes.forEach((episode: any) => {
       const title = isMovie ? "Full Movie" : "Episode " + episode?.number;
       const link = episode?.id?.toString();
+      const episodeNumber = !isMovie ? toValidEpisode(episode?.number) : undefined;
       if (link && title) {
         subLinks.push({
+          ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+          ...(episodeNumber !== undefined ? { episodeNumber } : {}),
           title,
           link,
           type: mediaType,
@@ -42,6 +50,7 @@ export const getMeta = async function ({
     });
 
     linkList.push({
+      ...(seasonNumber !== undefined ? { seasonNumber } : {}),
       title: isMovie ? "Movie" : meta.title,
       directLinks: subLinks,
     });

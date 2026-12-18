@@ -51,6 +51,11 @@ function loadModule(moduleName, options = {}) {
           },
         };
       }
+      if (key === "../tracking") {
+        const helper = { exports: {} };
+        new Function("module", "exports", transformSync(fs.readFileSync(path.join("providers", "tracking.ts"), "utf8"), { loader: "ts", format: "cjs", target: "es2015" }).code)(helper, helper.exports);
+        return helper.exports;
+      }
       if (key === "../types") return {};
       return require(key);
     },
@@ -464,9 +469,12 @@ test("getMeta turns episode rows into one season of series links", async () => {
   assert.equal(info.title, "The Great Indian Kapil Show Season 5 (2026)");
   assert.equal(info.linkList.length, 1);
   assert.equal(info.linkList[0].title, "Season 5");
+  assert.equal(info.linkList[0].seasonNumber, 5);
   assert.equal(info.linkList[0].quality, undefined);
   assert.equal(info.linkList[0].directLinks.length, 2);
   assert.deepEqual(info.linkList[0].directLinks[0], {
+    seasonNumber: 5,
+    episodeNumber: 1,
     title: "Episode 1",
     link: "https://ep1.linkshub.fun/archives/8283",
     type: "series",

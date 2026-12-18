@@ -1,4 +1,5 @@
 import { Info, ProviderContext } from "../types";
+import { toValidSeason } from "../tracking";
 
 const DB_BASE = "https://db.1flow.st";
 
@@ -62,6 +63,16 @@ export const getMeta = async function ({
     ? data.imdb_id || ""
     : data.external_ids?.imdb_id || "";
   const year = (isMovie ? data.release_date : data.first_air_date || "").slice(0, 4);
+  const genres: any[] = Array.isArray(data.genres) ? data.genres : [];
+  const originCountries: string[] = Array.isArray(data.origin_country)
+    ? data.origin_country
+    : [];
+  const hasAnimation = genres.some(
+    (g) => g?.id === 16 || /^animation$/i.test(String(g?.name || "")),
+  );
+  const isJapanese =
+    data.original_language === "ja" || originCountries.includes("JP");
+  const isAnime = hasAnimation && isJapanese ? true : undefined;
 
   if (isMovie) {
     return {
@@ -69,7 +80,9 @@ export const getMeta = async function ({
       synopsis: data.overview || "",
       image,
       poster: image,
+      ...(isAnime ? { isAnime: true } : {}),
       imdbId,
+      tmdbId: id,
       type: "movie",
       rating,
       linkList: [
@@ -94,21 +107,27 @@ export const getMeta = async function ({
     synopsis: data.overview || "",
     image,
     poster: image,
+    ...(isAnime ? { isAnime: true } : {}),
     imdbId,
+    tmdbId: id,
     type: "series",
     rating,
     linkList: seasons
       .filter((s) => s.season_number > 0)
-      .map((s) => ({
-        title: s.name || `Season ${s.season_number}`,
-        episodesLink: JSON.stringify({
-          id,
-          season: s.season_number,
-          type: "tv",
-          title,
-          year,
-          imdbId,
-        }),
-      })),
+      .map((s) => {
+        const seasonNumber = toValidSeason(s.season_number);
+        return {
+          ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+          title: s.name || `Season ${s.season_number}`,
+          episodesLink: JSON.stringify({
+            id,
+            season: s.season_number,
+            type: "tv",
+            title,
+            year,
+            imdbId,
+          }),
+        };
+      }),
   };
 };

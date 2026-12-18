@@ -1,4 +1,5 @@
 import { formatSeasonLinks } from "../formatSeasonLinks";
+import { annotateEpisodeLinks, annotateLinkList } from "../tracking";
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
@@ -137,7 +138,9 @@ export const getMeta = async function ({
       imdbId: imdbId || "",
       type,
       quickDownload: quickDownload ?? true,
-      linkList: formatSeasonLinks(links),
+      linkList: annotateLinkList(formatSeasonLinks(links), {
+        isMovie: type !== "series",
+      }),
       webUrl: url,
     };
     if (!imdbId) return websiteInfo;
@@ -150,11 +153,11 @@ export const getMeta = async function ({
           websiteInfo.linkList = await Promise.all(
             websiteInfo.linkList.map(async (item) => {
               if (!item.directLinks) return item;
-              const season =
-                getCinemetaSeason(item.title) || getCinemetaSeason(title);
+              const season = item.seasonNumber ?? getCinemetaSeason(item.title) ?? getCinemetaSeason(title);
+
               if (!season) return item;
               let enriched = enrichCinemetaEpisodes(
-                item.directLinks,
+                annotateEpisodeLinks(item.directLinks, season),
                 cinemeta.videos || [],
                 season,
               );
@@ -172,6 +175,7 @@ export const getMeta = async function ({
               }
               return {
                 ...item,
+                seasonNumber: season,
                 directLinks: enriched,
               };
             }),

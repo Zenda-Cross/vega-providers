@@ -1,6 +1,7 @@
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
+import { extractConfidentSeason } from "../tracking";
 
 export const getMeta = async function ({
   link,
@@ -46,7 +47,10 @@ export const getMeta = async function ({
       fileList.map((file: any) => {
         const fileName = `${file.file_name} (${file.file_size})`;
         const fileId = file.fid;
+        const seasonNumber =
+          type === "series" ? extractConfidentSeason(file.file_name || "") : undefined;
         links.push({
+          ...(seasonNumber !== undefined ? { seasonNumber } : {}),
           title: fileName,
           episodesLink: file.is_dir ? `${febKey}&${fileId}` : `${febKey}&`,
         });

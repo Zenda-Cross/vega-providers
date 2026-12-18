@@ -1,4 +1,5 @@
 import { EpisodeLink, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 const DB_BASE = "https://db.1flow.st";
 
@@ -54,21 +55,27 @@ export const getEpisodes = async function ({
   });
 
   const episodes: any[] = response.data?.episodes || [];
-  return episodes.map((ep) => ({
-    title: `Episode ${ep.episode_number}: ${ep.name || ""}`.trim(),
-    link: JSON.stringify({
-      id: String(id),
-      season: Number(season),
-      episode: Number(ep.episode_number),
-      type: "tv",
-      ...(title ? { title } : {}),
-      ...(year ? { year } : {}),
-      ...(imdbId ? { imdbId } : {}),
-    }),
-    id: String(ep.id || `${id}-${season}-${ep.episode_number}`),
-    description: ep.overview || undefined,
-    image: ep.still_path
-      ? `https://image.tmdb.org/t/p/w500${ep.still_path}`
-      : undefined,
-  }));
+  const validSeason = toValidSeason(season);
+  return episodes.map((ep) => {
+    const validEpisode = toValidEpisode(ep.episode_number);
+    return {
+      ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+      ...(validEpisode !== undefined ? { episodeNumber: validEpisode } : {}),
+      title: `Episode ${ep.episode_number}: ${ep.name || ""}`.trim(),
+      link: JSON.stringify({
+        id: String(id),
+        season: Number(season),
+        episode: Number(ep.episode_number),
+        type: "tv",
+        ...(title ? { title } : {}),
+        ...(year ? { year } : {}),
+        ...(imdbId ? { imdbId } : {}),
+      }),
+      id: String(ep.id || `${id}-${season}-${ep.episode_number}`),
+      description: ep.overview || undefined,
+      image: ep.still_path
+        ? `https://image.tmdb.org/t/p/w500${ep.still_path}`
+        : undefined,
+    };
+  });
 };

@@ -3,6 +3,7 @@ import { throwProviderError } from "../providerErrors";
 import { getCinemetaMeta } from "../getCinemetaMeta";
 import { enrichEpisodes, readEpisodeContext } from "./cinemeta";
 import { enrichEpisodesWithSkipTimings } from "../theintrodb";
+import { annotateEpisodeLinks } from "../tracking";
 
 export const getEpisodes = async function ({
   url,
@@ -69,13 +70,13 @@ export const getEpisodes = async function ({
     const skipTimings = await providerContext.kvStore?.get<boolean>("vega_skipTimings");
 
     if (!context.imdbId || !context.season) {
-      return episodes.map((e) => ({
+      return annotateEpisodeLinks(episodes, context.season).map((e) => ({
         ...e,
         quickDownload: quickDownload ?? true,
       }));
     }
 
-    let enriched = episodes;
+    let enriched = annotateEpisodeLinks(episodes, context.season);
     try {
       const cinemeta = await getCinemetaMeta(
         context.imdbId,

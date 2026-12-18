@@ -1,4 +1,5 @@
 import { EpisodeLink, ProviderContext } from "../types";
+import { toValidEpisode } from "../tracking";
 
 const API_URL = "https://api.mxplayer.in/v1/web";
 const IMAGE_URL = "https://qqcdnpictest.mxplay.com/";
@@ -72,7 +73,9 @@ export const getEpisodes = async function ({
                 videoHash: item.videoHash // sometimes needed
             });
 
+            const episodeNumber = toValidEpisode(item.sequence);
             episodes.push({
+                ...(episodeNumber !== undefined ? { episodeNumber } : {}),
                 title,
                 link: streamData, // We pass data, not a URL
                 image

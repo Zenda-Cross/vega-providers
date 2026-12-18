@@ -7,6 +7,7 @@ import {
   getCinemetaSeason,
 } from "../getCinemetaMeta";
 import { getCinewoodBaseUrl, getWithWAF } from "./helper";
+import { annotateLinkList } from "../tracking";
 
 export const getMeta = async function ({
   link,
@@ -209,7 +210,9 @@ export const getMeta = async function ({
         });
     }
 
-    result.linkList = links;
+    result.linkList = annotateLinkList(links, {
+      isMovie: result.type !== "series",
+    });
     result.webUrl = url;
     const quickDownload = await providerContext.kvStore?.get<boolean>("1cinevood_quickDownload");
     result.quickDownload = Boolean(quickDownload);
@@ -230,10 +233,11 @@ export const getMeta = async function ({
       if (result.type === "series" && cinemeta.type === "series") {
         result.linkList = result.linkList.map((item) => {
           if (!item.episodesLink) return item;
-          const season = getCinemetaSeason(item.title);
+          const season = item.seasonNumber ?? getCinemetaSeason(item.title);
           if (!season) return item;
           return {
             ...item,
+            seasonNumber: season,
             episodesLink: addCinemetaContext(
               new URL(item.episodesLink, url).href,
               imdbId,

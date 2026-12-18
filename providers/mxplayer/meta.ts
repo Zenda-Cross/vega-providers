@@ -1,5 +1,6 @@
 import { Info, Link, ProviderContext } from '../types';
 import { imageUrl, loadPage, videoDetail } from './page';
+import { extractConfidentSeason, toValidSeason } from '../tracking';
 const names = (values: any): string[] => (Array.isArray(values) ? values : []).map(value => typeof value === 'string' ? value : value?.name || value?.title).filter((value): value is string => typeof value === 'string' && !!value);
 export const getMeta = async ({link, providerContext, signal}: {link: string; providerContext: ProviderContext; signal?: AbortSignal}): Promise<Info> => {
   try {
@@ -16,21 +17,26 @@ export const getMeta = async ({link, providerContext, signal}: {link: string; pr
     const image = imageUrl(banner?.url || pictures[0]?.url || $('meta[property="og:image"]').attr('content'));
     const linkList: Link[] = [];
     const seen = new Set<string>();
-    const addSeason = (id: string, title: string) => {
+    const addSeason = (id: string, title: string, sequence?: unknown) => {
       if (!id || seen.has(id)) return;
       seen.add(id);
-      linkList.push({title: title || `Season ${linkList.length + 1}`, episodesLink: id});
+      const seasonNumber = toValidSeason(sequence) ?? extractConfidentSeason(title || '');
+      linkList.push({
+        ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+        title: title || `Season ${linkList.length + 1}`,
+        episodesLink: id,
+      });
     };
     if (isSeries) {
-      if (item?.type === 'season' && item.id) addSeason(String(item.id), item.title);
+      if (item?.type === 'season' && item.id) addSeason(String(item.id), item.title, item.sequence);
       const dependency = item?.dependencies?.season;
-      if (dependency?.id) addSeason(String(dependency.id), dependency.name || 'Season 1');
+      if (dependency?.id) addSeason(String(dependency.id), dependency.name || 'Season 1', dependency.sequence);
       $('div.hs__items-container > div[data-id]').each((_, el) => addSeason($(el).attr('data-id') || '', $(el).text().trim()));
       // Some pages keep seasons solely in their normalized state.
       for (const tab of item?.tabs || []) for (const season of tab.containers || []) {
-        if (season.type === 'season' && season.id) addSeason(String(season.id), season.title || `Season ${season.sequence || linkList.length + 1}`);
+        if (season.type === 'season' && season.id) addSeason(String(season.id), season.title || `Season ${season.sequence || linkList.length + 1}`, season.sequence);
       }
-      if (!linkList.length) for (const season of entities.filter(value => value.type === 'season')) addSeason(String(season.id), season.title || season.name);
+      if (!linkList.length) for (const season of entities.filter(value => value.type === 'season')) addSeason(String(season.id), season.title || season.name, season.sequence);
       if (!linkList.length) throw new Error('no seasons available for this show');
     } else linkList.push({title: 'Movie', directLinks: [{title: 'Full Movie', link: url, type: 'movie'}]});
     return {title, synopsis: item?.description || $('meta[property="og:description"]').attr('content') || '', image, poster: imageUrl(portrait?.url) || undefined, logo: imageUrl(logo?.url) || undefined, imdbId: '', type: isSeries ? 'series' : 'movie', tags: names(item?.genres), cast: names(item?.contributors), rating: item?.rating != null ? String(item.rating) : undefined, linkList, webUrl: url};

@@ -1,6 +1,7 @@
 import { getPage } from "./request";
 import { EpisodeLink, ProviderContext } from "../types";
 import { throwProviderError } from "../providerErrors";
+import { annotateEpisodeLinks } from "../tracking";
 
 export const getEpisodes = async function ({
   url,
@@ -54,7 +55,7 @@ export const getEpisodes = async function ({
         });
       }
     });
-    return episodeLinks;
+    return annotateEpisodeLinks(episodeLinks);
   } catch (err) {
     throwProviderError("MoviesMod", "episodes", err);
   }

@@ -1,6 +1,7 @@
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
+import { extractConfidentSeason, toValidEpisode, toValidSeason } from "../tracking";
 
 const PROVIDER_NAME = "ExtraFlix";
 const BASE_URL_KEY = "ExtraFlix";
@@ -229,15 +230,22 @@ export const getMeta = async function ({
     const linkList: Link[] = [];
 
     if (episodeRows.length) {
-      const season =
-        rawTitle.match(/\bSeason\s+(\d+)/i) || rawTitle.match(/\bS(\d{1,2})\b/i);
+      const fallbackSeason = extractConfidentSeason(rawTitle);
+      const seasonNumber = toValidSeason(fallbackSeason);
       linkList.push({
-        title: season ? `Season ${Number(season[1])}` : "Episodes",
-        directLinks: episodeRows.map((row) => ({
-          title: row.label,
-          link: toAbsolute(row.link),
-          type: "series",
-        })),
+        ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+        title: seasonNumber !== undefined ? `Season ${seasonNumber}` : "Episodes",
+        directLinks: episodeRows.map((row) => {
+          const epMatch = row.label.match(/(\d+)/);
+          const episodeNumber = epMatch ? toValidEpisode(epMatch[1]) : undefined;
+          return {
+            ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+            ...(episodeNumber !== undefined ? { episodeNumber } : {}),
+            title: row.label,
+            link: toAbsolute(row.link),
+            type: "series",
+          };
+        }),
       });
     }
 

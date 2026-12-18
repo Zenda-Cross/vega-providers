@@ -13,6 +13,11 @@ function load(name) {
       new Function('module', 'exports', transformSync(fs.readFileSync('providers/formatSeasonLinks.ts', 'utf8'), {loader: 'ts', format: 'cjs'}).code)(helper, helper.exports);
       return helper.exports;
     }
+    if (key === '../tracking') {
+      const helper = {exports: {}};
+      new Function('module', 'exports', transformSync(fs.readFileSync('providers/tracking.ts', 'utf8'), {loader: 'ts', format: 'cjs'}).code)(helper, helper.exports);
+      return helper.exports;
+    }
     if (key === '../getBaseUrl') return {getBaseUrl: async () => 'https://movies4u.nf'};
     if (key === '../providerErrors') return {throwProviderError: (_p, _f, err) => {throw err;}};
     if (key === '../getCinemetaMeta') return {readCinemetaContext: url => ({requestUrl: url})};

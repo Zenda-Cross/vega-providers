@@ -1,4 +1,5 @@
 import { EpisodeLink, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 const headers = {
   Accept:
@@ -179,7 +180,11 @@ export const getEpisodes = async function ({
 
             if (targetSeason && season !== targetSeason) return;
 
+            const sNum = toValidSeason(season);
+            const eNum = toValidEpisode(epNum);
             episodes.push({
+              ...(sNum !== undefined ? { seasonNumber: sNum } : {}),
+              ...(eNum !== undefined ? { episodeNumber: eNum } : {}),
               title: `Episode ${epNum}`,
               link: href.startsWith("http")
                 ? href
@@ -210,7 +215,11 @@ export const getEpisodes = async function ({
 
         if (targetSeason && season !== targetSeason) return;
 
+        const sNum = toValidSeason(season);
+        const eNum = toValidEpisode(epNum);
         episodes.push({
+          ...(sNum !== undefined ? { seasonNumber: sNum } : {}),
+          ...(eNum !== undefined ? { episodeNumber: eNum } : {}),
           title: `Episode ${epNum}`,
           link: href.startsWith("http")
             ? href

@@ -11,6 +11,11 @@ function load() {
       new Function('module', 'exports', transformSync(fs.readFileSync('providers/formatSeasonLinks.ts', 'utf8'), {loader: 'ts', format: 'cjs'}).code)(helper, helper.exports);
       return helper.exports;
     }
+    if (key === '../tracking') {
+      const helper = {exports: {}};
+      new Function('module', 'exports', transformSync(fs.readFileSync('providers/tracking.ts', 'utf8'), {loader: 'ts', format: 'cjs'}).code)(helper, helper.exports);
+      return helper.exports;
+    }
     if (key === '../getBaseUrl') return {getBaseUrl: async () => 'https://example.com'};
     if (key === '../providerErrors') return {throwProviderError: (_p, _f, e) => {throw e;}};
     if (key === '../getCinemetaMeta') return {getCinemetaMeta: async () => null};

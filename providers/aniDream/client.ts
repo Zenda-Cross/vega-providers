@@ -1,4 +1,9 @@
 import { getBaseUrl } from "../getBaseUrl";
+import {
+  extractConfidentEpisode,
+  extractConfidentSeason,
+  toValidEpisode,
+} from "../tracking";
 import { EpisodeLink, ProviderContext } from "../types";
 import { decodeSeroval, encodeSeroval } from "./seroval";
 
@@ -212,16 +217,33 @@ export function parseWatchUrl(link: string): {
   return { anilistId, episode: 1, hasDub: false };
 }
 
+export function resolveConfidentAnimeSeason(titleInput: any): number | undefined {
+  const candidates =
+    typeof titleInput === "string"
+      ? [titleInput]
+      : [titleInput?.english, titleInput?.romaji, titleInput?.native];
+  const seasons = [
+    ...new Set(
+      candidates
+        .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        .map((t) => extractConfidentSeason(t))
+        .filter((s): s is number => s !== undefined),
+    ),
+  ];
+  return seasons.length === 1 ? seasons[0] : undefined;
+}
+
 export function mapEpisodesToLinks(
   episodes: any[],
   options: {
     baseUrl: string;
     animeId: number;
     isMovie?: boolean;
+    seasonNumber?: number;
   },
 ): (EpisodeLink & { type?: "movie" | "series" })[] {
   if (!Array.isArray(episodes)) return [];
-  const { baseUrl, animeId, isMovie } = options;
+  const { baseUrl, animeId, isMovie, seasonNumber } = options;
 
   return episodes
     .filter((ep) => ep && typeof ep.number === "number")
@@ -235,7 +257,19 @@ export function mapEpisodesToLinks(
             ? `Episode ${ep.number}: ${epTitle}`
             : `Episode ${ep.number}`;
 
+      const parsedFromTitle = !isMovie
+        ? extractConfidentEpisode(epTitle, seasonNumber)
+        : {};
+      const validEpNumber = !isMovie
+        ? (toValidEpisode(ep.number) ?? parsedFromTitle.episodeNumber)
+        : undefined;
+      const validSeason = !isMovie
+        ? (parsedFromTitle.seasonNumber ?? seasonNumber)
+        : undefined;
+
       return {
+        ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+        ...(validEpNumber !== undefined ? { episodeNumber: validEpNumber } : {}),
         title,
         link: buildWatchUrl(baseUrl, animeId, ep.number, Boolean(ep.has_dub)),
         type: isMovie ? "movie" : "series",

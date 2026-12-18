@@ -1,5 +1,6 @@
 import { getPage } from "./request";
 import { formatSeasonLinks } from "../formatSeasonLinks";
+import { annotateLinkList } from "../tracking";
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
@@ -78,7 +79,13 @@ export const getMeta = async function ({
       }
     });
     // console.log('mod meta', links);
-    return { ...meta, linkList: formatSeasonLinks(links), webUrl: url };
+    return {
+      ...meta,
+      linkList: annotateLinkList(formatSeasonLinks(links), {
+        isMovie: meta.type !== "series",
+      }),
+      webUrl: url,
+    };
   } catch (err) {
     throwProviderError("MoviesMod", "metadata", err);
   }

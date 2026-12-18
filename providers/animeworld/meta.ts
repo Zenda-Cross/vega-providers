@@ -1,4 +1,5 @@
 import { Info, ProviderContext } from "../types";
+import { toValidSeason } from "../tracking";
 
 const headers = {
   Accept:
@@ -26,6 +27,7 @@ export const getMeta = async function ({
     title: "",
     synopsis: "",
     image: "",
+    isAnime: true,
     imdbId: "",
     type: "series",
     linkList: [],
@@ -39,6 +41,7 @@ export const getMeta = async function ({
       title: "",
       synopsis: "",
       image: "",
+      isAnime: true,
       imdbId: "",
       type: "series",
       linkList: [],
@@ -102,7 +105,9 @@ export const getMeta = async function ({
 
       if (seasons.length > 0) {
         for (const s of seasons) {
+          const validSeason = toValidSeason(s);
           result.linkList.push({
+            ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
             title: `Season ${s}`,
             quality: `S${s}`,
             episodesLink: `watchanimeworld://season?url=${encodeURIComponent(
