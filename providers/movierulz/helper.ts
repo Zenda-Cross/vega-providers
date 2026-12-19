@@ -1,6 +1,6 @@
 import { ProviderContext } from "../types";
 
-export const PROVIDER_NAME = "5MovieRulz";
+export const PROVIDER_NAME = "MovieRulz";
 export const DEFAULT_BASE_URL = "https://www.5movierulz.boutique";
 
 export function normalizeText(value: string | undefined | null): string {

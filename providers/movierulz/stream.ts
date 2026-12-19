@@ -125,6 +125,98 @@ function collectCandidates(
   return candidates.filter((c) => /^https?:\/\//i.test(c.url));
 }
 
+// All qualities offered as torrents on the post page (1080p/720p/480p/...).
+function collectTorrentStreams($: any): Stream[] {
+  const out: Stream[] = [];
+  const seen = new Set<string>();
+  $(".torrent-btn[href]").each((_: number, element: any) => {
+    const anchor = $(element);
+    const link = cleanUrl(anchor.attr("href")).replace(/\\\//g, "/");
+    if (!link.startsWith("magnet:") || seen.has(link)) return;
+    seen.add(link);
+    const sizeText = normalizeText(anchor.find(".btn-size").first().text());
+    const quality = sizeText.match(/\b(\d{3,4})p\b/i)?.[1];
+    const size = sizeText.match(/[\d.]+\s*(?:GB|MB|TB)/i)?.[0];
+    out.push({
+      server: "MovieRulz Torrent",
+      link,
+      type: "torrent",
+      ...(quality ? { quality } : {}),
+      ...(size ? { tag: normalizeText(size).toUpperCase() } : {}),
+    });
+  });
+  return out;
+}
+
+type HlsVariant = { link: string; quality?: string };
+
+function parseHlsVariants(playlist: string, playlistUrl: string): HlsVariant[] {
+  const lines = playlist.split(/\r?\n/);
+  const variants: HlsVariant[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+    const resMatch = line.match(/RESOLUTION=(\d+)x(\d+)/i);
+    const nameMatch = line.match(/NAME="([^"]+)"/i);
+    let uri = "";
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j].trim();
+      if (!next) continue;
+      if (!next.startsWith("#")) uri = next;
+      break;
+    }
+    if (!uri) continue;
+    const link = absoluteUrl(uri, playlistUrl) || uri;
+    const height = resMatch?.[2];
+    const named = nameMatch?.[1]?.match(/^(\d{3,4})p$/i)?.[1];
+    variants.push({ link, quality: named || (height ? height : undefined) });
+  }
+  return variants;
+}
+
+// Expand an HLS master playlist into one stream per quality variant.
+// Media playlists (single quality) are returned unchanged.
+async function expandHlsQualities(
+  ctx: ProviderContext,
+  stream: Stream,
+  signal?: AbortSignal,
+): Promise<Stream[]> {
+  if (stream.type !== "m3u8") return [stream];
+  try {
+    const res = await ctx.axios.get(stream.link, {
+      headers: { ...ctx.commonHeaders, ...(stream.headers || {}) },
+      signal,
+      responseType: "text",
+      transformResponse: [(d: any) => d],
+    });
+    const playlist = String(res.data ?? "");
+    if (!playlist.includes("#EXTM3U") || !playlist.includes("#EXT-X-STREAM-INF")) {
+      return [stream];
+    }
+    const variants = parseHlsVariants(playlist, stream.link);
+    if (!variants.length) return [stream];
+    return variants.map((v) => ({
+      ...stream,
+      link: v.link,
+      ...(v.quality ? { quality: v.quality } : {}),
+    }));
+  } catch {
+    return [stream];
+  }
+}
+
+async function expandAllHlsQualities(
+  ctx: ProviderContext,
+  streams: Stream[],
+  signal?: AbortSignal,
+): Promise<Stream[]> {
+  const out: Stream[] = [];
+  for (const s of streams) {
+    out.push(...(await expandHlsQualities(ctx, s, signal)));
+  }
+  return out;
+}
+
 async function resolveStreamlare(
   ctx: ProviderContext,
   candidate: Candidate,
@@ -453,6 +545,15 @@ export const getStream = async ({
         }
       } catch {}
     }
+
+    // Expand HLS master playlists into per-quality variant streams.
+    const expanded = await expandAllHlsQualities(providerContext, streams, signal);
+    streams.length = 0;
+    seen.clear();
+    add(expanded);
+
+    // Every torrent quality listed on the page (1080p/720p/480p/...).
+    add(collectTorrentStreams($));
 
     if (isDownload) {
       const rank = (s: Stream) => (s.type === "m3u8" ? 1 : 0);
