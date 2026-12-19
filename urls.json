@@ -210,5 +210,9 @@
   "ExtraFlix": {
     "name": "ExtraFlix",
     "url": "https://e15.extraflix.mobi"
+  },
+  "5movierulz": {
+    "name": "5MovieRulz",
+    "url": "https://www.5movierulz.boutique"
   }
 }

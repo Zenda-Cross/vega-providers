@@ -610,5 +610,15 @@
     "type": "global",
     "disabled": false,
     "moduleVersionHeader": true
+  },
+  {
+    "display_name": "5MovieRulz",
+    "value": "5movierulz",
+    "version": "1.0",
+    "icon": "https://www.5movierulz.boutique/favicon.ico",
+    "type": "india",
+    "disabled": false,
+    "hasSettings": true,
+    "moduleVersionHeader": true
   }
 ]

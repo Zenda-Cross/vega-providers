@@ -1,0 +1,466 @@
+import { ProviderContext, Stream } from "../types";
+import { throwProviderError } from "../providerErrors";
+import {
+  PROVIDER_NAME,
+  absoluteUrl,
+  cleanUrl,
+  getWithWAF,
+  normalizeText,
+  resolveBaseUrl,
+  trimBaseUrl,
+} from "./helper";
+
+type StreamArgs = {
+  link: string;
+  type?: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+  isDownload?: boolean;
+};
+
+const MEDIA_RE =
+  /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4|mkv|webm)(?:\?[^\s"'<>\\]*)?/gi;
+
+function encodeBase(c: number, a: number): string {
+  const prefix = c >= a ? encodeBase(Math.floor(c / a), a) : "";
+  const rem = c % a;
+  const suffix = rem > 35 ? String.fromCharCode(rem + 29) : rem.toString(36);
+  return prefix + suffix;
+}
+
+// Dean Edwards packer unpacker (same approach as the missav provider).
+function unpackPacker(p: string, a: number, c: number, k: string[]): string {
+  if (a < 2 || a > 62) return p;
+  let index = c;
+  while (index--) {
+    if (k[index]) {
+      const token = encodeBase(index, a);
+      p = p.replace(new RegExp(`\\b${token}\\b`, "g"), k[index]);
+    }
+  }
+  return p;
+}
+
+function unpackPackedScripts(html: string): string[] {
+  const out: string[] = [];
+  const packerRegex =
+    /eval\(function\(p,a,c,k,e,d\)\{[\s\S]*?\}\('((?:\\.|[^'\\])*)',\s*(\d+),\s*(\d+),\s*'((?:\\.|[^'\\])*)'\.split\('\|'\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = packerRegex.exec(html)) !== null) {
+    const payload = match[1].replace(/\\'/g, "'").replace(/\\\\/g, "\\");
+    const radix = parseInt(match[2], 10);
+    const count = parseInt(match[3], 10);
+    const dict = match[4].split("|");
+    if (!Number.isFinite(radix) || !Number.isFinite(count)) continue;
+    try {
+      out.push(unpackPacker(payload, radix, count, dict));
+    } catch {}
+  }
+  return out;
+}
+
+function mediaUrlsFromText(text: string): string[] {
+  const urls = new Set<string>();
+  for (const m of text.match(MEDIA_RE) || []) {
+    urls.add(cleanUrl(m));
+  }
+  return [...urls];
+}
+
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
+}
+
+function extOf(url: string): string {
+  try {
+    const match = new URL(url).pathname.match(/\.(m3u8|mp4|mkv|webm)$/i);
+    return match ? match[1].toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
+
+function finalUrlOf(res: any, fallback: string): string {
+  return (
+    res?.request?.responseURL ||
+    res?.request?.res?.responseUrl ||
+    res?.config?.url ||
+    fallback
+  );
+}
+
+type Candidate = { url: string; server: string };
+
+function collectCandidates(
+  html: string,
+  $: any,
+  baseUrl: string,
+): Candidate[] {
+  const candidates: Candidate[] = [];
+  const seen = new Set<string>();
+  const push = (rawUrl: string | undefined, server: string) => {
+    const url = cleanUrl(rawUrl).replace(/\\\//g, "/");
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    candidates.push({ url, server: normalizeText(server) });
+  };
+
+  $(".stream-link-btn[href]").each((_: number, element: any) => {
+    const anchor = $(element);
+    push(anchor.attr("href"), anchor.find(".platform-name").first().text());
+  });
+
+  const locationsMatch = html.match(/var locations\s*=\s*\[([^\]]*)\]/);
+  if (locationsMatch) {
+    const segment = locationsMatch[1].replace(/\\\//g, "/");
+    for (const m of segment.matchAll(/https?:\/\/[^"'\s,]+/g)) {
+      push(m[0].replace(/\\u0026/g, ""), "");
+    }
+  }
+
+  return candidates.filter((c) => /^https?:\/\//i.test(c.url));
+}
+
+async function resolveStreamlare(
+  ctx: ProviderContext,
+  candidate: Candidate,
+  postUrl: string,
+  signal?: AbortSignal,
+): Promise<Stream[]> {
+  const res = await getWithWAF(candidate.url, ctx, { Referer: postUrl }, signal);
+  const html = String(res.data ?? "");
+  const out: Stream[] = [];
+
+  const sourceMatch =
+    html.match(/<source[^>]+src=["']([^"']+)["']/i) ||
+    html.match(/["'](https?:\/\/[^"']+\.m3u8[^"']*)["']/i);
+  const media = sourceMatch?.[1]
+    ? [cleanUrl(sourceMatch[1])]
+    : mediaUrlsFromText(html);
+
+  for (const link of media) {
+    out.push({
+      server: candidate.server || "Streamlare",
+      link,
+      type: "m3u8",
+      headers: {
+        Referer: `${originOf(candidate.url)}/`,
+        Origin: originOf(candidate.url),
+        "User-Agent": ctx.commonHeaders?.["User-Agent"],
+      },
+    });
+  }
+  return out;
+}
+
+async function resolvePlayerLareApi(
+  ctx: ProviderContext,
+  candidate: Candidate,
+  postUrl: string,
+  signal?: AbortSignal,
+): Promise<Stream[]> {
+  // Streamvin/Streamwish family: POST /player/index.php?data={id}&do=getVideo
+  const idMatch = candidate.url.match(/\/(?:video|v|e|embed|d)\/([A-Za-z0-9_-]+)/);
+  if (!idMatch) return [];
+  const id = idMatch[1];
+  const origin = originOf(candidate.url);
+  const body = new URLSearchParams({ hash: id, r: postUrl });
+  const res = await ctx.axios.post(
+    `${origin}/player/index.php?data=${encodeURIComponent(id)}&do=getVideo`,
+    body.toString(),
+    {
+      headers: {
+        ...ctx.commonHeaders,
+        Referer: candidate.url,
+        "X-Requested-With": "XMLHttpRequest",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+      },
+      signal,
+      transformResponse: [(d: any) => d],
+    },
+  );
+  let data: any = res.data;
+  if (typeof data === "string") {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return [];
+    }
+  }
+  const link = cleanUrl(data?.securedLink || data?.videoSource || "");
+  if (!link || !/^https?:\/\//i.test(link)) return [];
+  const downloads = Array.isArray(data?.downloadLinks) ? data.downloadLinks : [];
+  const out: Stream[] = [
+    {
+      server: candidate.server || "Streamwish",
+      link,
+      type: "m3u8",
+      headers: {
+        Referer: `${origin}/`,
+        Origin: origin,
+        "User-Agent": ctx.commonHeaders?.["User-Agent"],
+      },
+    },
+  ];
+  for (const d of downloads) {
+    const dl = cleanUrl(typeof d === "string" ? d : d?.link || d?.url || "");
+    if (dl && extOf(dl)) {
+      out.push({
+        server: candidate.server || "Streamwish",
+        link: dl,
+        type: extOf(dl),
+        headers: { Referer: `${origin}/`, "User-Agent": ctx.commonHeaders?.["User-Agent"] },
+      });
+    }
+  }
+  return out;
+}
+
+async function resolvePackedHost(
+  ctx: ProviderContext,
+  candidate: Candidate,
+  postUrl: string,
+  signal?: AbortSignal,
+): Promise<Stream[]> {
+  try {
+    const viaApi = await resolvePlayerLareApi(ctx, candidate, postUrl, signal);
+    if (viaApi.length) return viaApi;
+  } catch {}
+
+  const res = await getWithWAF(candidate.url, ctx, { Referer: postUrl }, signal);
+  const html = String(res.data ?? "");
+  const texts = [html, ...unpackPackedScripts(html)].map((t) =>
+    t.replace(/\\\//g, "/"),
+  );
+  const out: Stream[] = [];
+  const seen = new Set<string>();
+
+  for (const text of texts) {
+    for (const link of mediaUrlsFromText(text)) {
+      if (seen.has(link)) continue;
+      seen.add(link);
+      out.push({
+        server: candidate.server || "Streamwish",
+        link,
+        type: extOf(link) || "mp4",
+        headers: {
+          Referer: `${originOf(candidate.url)}/`,
+          Origin: originOf(candidate.url),
+          "User-Agent": ctx.commonHeaders?.["User-Agent"],
+        },
+      });
+    }
+  }
+  return out;
+}
+
+// Filelions family: /f/{id} page -> /download/{id} page -> POST form -> file.
+async function resolveFilelions(
+  ctx: ProviderContext,
+  candidate: Candidate,
+  postUrl: string,
+  signal?: AbortSignal,
+): Promise<Stream[]> {
+  const { axios, cheerio, commonHeaders } = ctx;
+  const headers = { ...commonHeaders, Referer: postUrl };
+
+  const page = await getWithWAF(candidate.url, ctx, { Referer: postUrl }, signal);
+  const $page = cheerio.load(String(page.data ?? ""));
+  const downloadHref =
+    cleanUrl($page('textarea a[href*="/download/"]').attr("href")) ||
+    String(page.data ?? "").match(/https?:\/\/[^\s"'<>]+\/download\/[A-Za-z0-9_]+/)?.[0] ||
+    "";
+
+  const target = downloadHref ? absoluteUrl(downloadHref, candidate.url) : candidate.url;
+  const dlPage = await axios.get(target, { headers, signal });
+  const $dl = cheerio.load(String(dlPage.data ?? ""));
+  const form = $dl("form#F1").first().length ? $dl("form#F1").first() : $dl("form").first();
+  if (!form.length) return [];
+
+  const body = new URLSearchParams();
+  form.find("input[name]").each((_: number, el: any) => {
+    const name = $dl(el).attr("name");
+    if (name) body.set(name, $dl(el).attr("value") || "");
+  });
+  if (!body.has("op")) body.set("op", "download");
+
+  const action = absoluteUrl(form.attr("action") || "", target) || target;
+  const res = await axios.post(action, body.toString(), {
+    headers: {
+      ...headers,
+      "Content-Type": "application/x-www-form-urlencoded",
+      Referer: target,
+    },
+    signal,
+    maxRedirects: 0,
+    validateStatus: () => true,
+  });
+
+  const finalUrl = finalUrlOf(res, action);
+  const location = res.headers?.location || res.headers?.Location;
+  const resolved = location ? absoluteUrl(location, action) : finalUrl;
+  const ext = extOf(resolved);
+  const direct = mediaUrlsFromText(String(res.data ?? ""));
+
+  const out: Stream[] = [];
+  if (ext && resolved !== action) {
+    out.push({
+      server: candidate.server || "Filelions",
+      link: resolved,
+      type: ext,
+      headers: { Referer: `${originOf(action)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+    });
+  }
+  for (const link of direct) {
+    out.push({
+      server: candidate.server || "Filelions",
+      link,
+      type: extOf(link) || "mp4",
+      headers: { Referer: `${originOf(action)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+    });
+  }
+  return out;
+}
+
+// EasySyncr / UperBox: page -> /download?token=... -> final file (best effort).
+async function resolveDownloadHost(
+  ctx: ProviderContext,
+  candidate: Candidate,
+  postUrl: string,
+  signal?: AbortSignal,
+): Promise<Stream[]> {
+  const { axios, cheerio, commonHeaders } = ctx;
+  const page = await getWithWAF(candidate.url, ctx, { Referer: postUrl }, signal);
+  const html = String(page.data ?? "");
+  const $ = cheerio.load(html);
+  const tokenHref =
+    cleanUrl($('a[href*="/download?token="]').first().attr("href")) ||
+    html.match(/href=["']([^"']*\/download\?token=[^"']+)["']/)?.[1] ||
+    "";
+  if (!tokenHref) return [];
+
+  const downloadUrl = absoluteUrl(tokenHref, candidate.url);
+  const res = await axios.get(downloadUrl, {
+    headers: { ...commonHeaders, Referer: candidate.url },
+    signal,
+    responseType: "text",
+    transformResponse: [(d: any) => d],
+  });
+
+  const finalUrl = cleanUrl(finalUrlOf(res, downloadUrl));
+  const body = String(res.data ?? "");
+  const ext = extOf(finalUrl);
+  const contentType = String(res.headers?.["content-type"] || "");
+
+  if (ext && finalUrl !== downloadUrl) {
+    return [
+      {
+        server: candidate.server || "Download",
+        link: finalUrl,
+        type: ext,
+        headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+      },
+    ];
+  }
+  if (/^(video|application\/octet-stream)/i.test(contentType) && finalUrl !== downloadUrl) {
+    return [
+      {
+        server: candidate.server || "Download",
+        link: finalUrl,
+        type: ext || "mp4",
+        headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+      },
+    ];
+  }
+
+  const refresh = body.match(/url=([^"'\s>]+)/i)?.[1];
+  const direct = refresh ? [cleanUrl(refresh)] : mediaUrlsFromText(body);
+  return direct
+    .filter((link) => extOf(link))
+    .map((link) => ({
+      server: candidate.server || "Download",
+      link,
+      type: extOf(link),
+      headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+    }));
+}
+
+function classify(url: string): "streamlare" | "packed" | "filelions" | "download" | "unknown" {
+  const host = (() => {
+    try {
+      return new URL(url).hostname.toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  if (/vcdnlare|streamlare|vcdnx/.test(host)) return "streamlare";
+  if (/streamvin|streamwish|filemoon|voe\.sx|linhtinh|midjourney|dumbway|kissvi\.|hxvex|vidoza/.test(host)) return "packed";
+  if (/filelions|minochinos|callistanise|morencius|bysekoze|streamhide|filemoon|vidhide|coolflare|zzzzzz/.test(host)) {
+    // filemoon is handled by the packed resolver; keep download hosts last.
+    return /filelions|minochinos|morencius/.test(host) ? "filelions" : "packed";
+  }
+  if (/easysyncr|uperbox|uploadbaz|filepress|gdflix/.test(host)) return "download";
+  return "unknown";
+}
+
+export const getStream = async ({
+  link,
+  signal,
+  providerContext,
+  isDownload,
+}: StreamArgs): Promise<Stream[]> => {
+  try {
+    const baseUrl = await resolveBaseUrl(providerContext);
+    const postUrl = absoluteUrl(link, baseUrl);
+    if (!postUrl) throw new Error(`Invalid link: ${link}`);
+
+    const page = await getWithWAF(postUrl, providerContext, {}, signal);
+    const html = String(page.data ?? "");
+    const $ = providerContext.cheerio.load(html);
+    const candidates = collectCandidates(html, $, baseUrl);
+
+    const streams: Stream[] = [];
+    const seen = new Set<string>();
+    const add = (list: Stream[]) => {
+      for (const s of list) {
+        if (!s.link || seen.has(s.link)) continue;
+        seen.add(s.link);
+        streams.push(s);
+      }
+    };
+
+    for (const candidate of candidates) {
+      try {
+        switch (classify(candidate.url)) {
+          case "streamlare":
+            add(await resolveStreamlare(providerContext, candidate, postUrl, signal));
+            break;
+          case "packed":
+            add(await resolvePackedHost(providerContext, candidate, postUrl, signal));
+            break;
+          case "filelions":
+            add(await resolveFilelions(providerContext, candidate, postUrl, signal));
+            break;
+          case "download":
+            add(await resolveDownloadHost(providerContext, candidate, postUrl, signal));
+            break;
+          default:
+            add(await resolvePackedHost(providerContext, candidate, postUrl, signal));
+        }
+      } catch {}
+    }
+
+    if (isDownload) {
+      const rank = (s: Stream) => (s.type === "m3u8" ? 1 : 0);
+      streams.sort((a, b) => rank(a) - rank(b));
+    }
+
+    return streams;
+  } catch (error) {
+    throwProviderError(PROVIDER_NAME, "stream", error);
+  }
+};
