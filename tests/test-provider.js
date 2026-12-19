@@ -174,7 +174,7 @@ async function testProvider(providerName, functionName) {
     try {
       // For posts, we need to check which file has the function
       if (functionName === "getPosts" || functionName === "getSearchPosts") {
-        module = require(`${modulePath}/posts.js`);
+        module = require(path.join(modulePath, require("fs").existsSync(path.join(modulePath, "posts.js")) ? "posts.js" : "catalog.js"));
       } else if (functionName === "getMeta") {
         module = require(`${modulePath}/meta.js`);
       } else if (functionName === "getEpisodes") {

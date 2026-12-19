@@ -7,19 +7,23 @@ Follow these strict rules and conventions when creating or modifying a provider:
 
 ## 1. Directory Structure
 Each provider MUST be placed in its own folder under `providers/` (e.g., `providers/myProvider/`).
-A complete provider consists of up to 6 files:
-- `catalog.ts` (Required)
-- `meta.ts` (Required)
-- `posts.ts` (Required)
-- `stream.ts` (Required)
+A complete regular provider consists of up to 6 files:
+- `catalog.ts` (Required when capability includes `catalog`)
+- `meta.ts` (Required when capability includes `stream`)
+- `posts.ts` (Required when capability includes `stream`; optional for catalog-only extensions if `getPosts` is exported from `catalog.ts`)
+- `stream.ts` (Required when capability includes `stream`)
 - `episodes.ts` (Optional - only needed if episodes must be fetched dynamically)
 - `settings.ts` (Optional - exports `getSettingsSchema` to provide a settings UI in Provider Manager)
+
+Manifest entries may set optional `capabilities` (`"catalog"`, `"stream"`, `"search"`). Omitting `capabilities` preserves regular provider behavior (`["catalog", "stream", "search"]`). Catalog-only extensions use `"capabilities": ["catalog"]` and appear only in Extensions and Feed. See [Provider capabilities & catalog extensions](docs/provider-capabilities.md).
 
 ## 2. API Signatures & Types
 ALWAYS import types from `../types`. Do NOT define your own types for the core returns.
 
 ### `catalog.ts`
 Export two arrays: `catalog` and optionally `genres`.
+Each catalog item can optionally declare `hero`, `filters`, and `customFilters` (see [docs/provider-capabilities.md](docs/provider-capabilities.md)).
+Single-file catalog-only extensions may also export `getPosts`, optional `getDetails`, and optional `getSearchPosts` directly from `catalog.ts`.
 ```ts
 export const catalog = [
   { title: "Popular Movies", filter: "/category/popular-movies" },
@@ -28,14 +32,14 @@ export const catalog = [
 
 ### `posts.ts`
 Export `getPosts` and `getSearchPosts`.
-Posts can include an optional direct video or GIF preview. See [Hold to preview](docs/hold-to-preview.md) for the supported fields.
+Posts can include an optional direct video or GIF preview (see [Hold to preview](docs/hold-to-preview.md)) and optional metadata/IDs (`id`, `type`, `year`, `rating`, `background`, `logo`, `description`, `genres`, `isAnime`, `ids`) for Feed hero enrichment and import matching.
 ```ts
 import { Post, ProviderContext } from "../types";
 
-export const getPosts = async function ({ filter, page, providerValue, signal, providerContext }): Promise<Post[]> {
+export const getPosts = async function ({ filter, page, filters, providerValue, signal, providerContext }): Promise<Post[]> {
   const { axios, cheerio } = providerContext;
-  // Use `filter` and `page` to scrape a list of posts
-  // Return array of `{ title, link, image }`
+  // Use `filter`, `page`, and optional `filters` (including `filters.custom`) to scrape a list of posts
+  // Return array of `{ title, link, image }` (plus optional metadata/IDs)
 }
 
 export const getSearchPosts = async function ({ searchQuery, page, providerValue, signal, providerContext }): Promise<Post[]> {
@@ -132,11 +136,12 @@ Because of this strict sandbox environment, you MUST adhere to the following rul
 
 ## 5. How the Data Flows (Execution Order)
 To understand how to build a provider, you must understand how the Vega App calls these files in sequence:
-1. **`catalog.ts`**: The app reads this file first to get the list of categories (e.g., "Trending Movies").
-2. **`posts.ts`**: When a user clicks a category, the app passes the category's `filter` to `getPosts({ filter })`. This function scrapes the list of movies/shows on that page and returns them. Each returned post contains a `link` to its specific page.
-3. **`meta.ts`**: When a user taps on a specific movie/show, the app passes that post's `link` to `getMeta({ link })`. This function scrapes the detailed info (synopsis, cast) and generates a `linkList` containing the available media links (e.g., streaming links for the movie, or links for episodes).
-4. **`episodes.ts` (Optional)**: If it's a dynamic TV show, the app passes the `episodesLink` to `getEpisodes({ url })` to load the episodes for a season.
-5. **`stream.ts`**: When the user clicks "Play" on a movie or an episode, the app passes the final media link to `getStream({ link })`. This function scrapes the final raw video files (like `.m3u8` or `.mp4`) for the video player.
+1. **`catalog.ts`**: The app reads this file first to get the list of categories (e.g., "Trending Movies") and optional filter configs.
+2. **`posts.ts` (or `catalog.ts` for single-file catalog-only extensions)**: When a user opens a category, the app passes the category's `filter`, `page`, and optional `filters` to `getPosts({ filter, page, filters })`.
+3. **`getDetails()` (Optional, on `catalog.ts` or `posts.ts`)**: For catalog-only Feed hero items missing backdrop/logo/description/genres, Vega calls `getDetails({ id, link, providerValue, signal, providerContext })` before falling back to ID-based enrichment.
+4. **`meta.ts` (Streaming providers)**: When a user taps on a specific movie/show, the app passes that post's `link` to `getMeta({ link })`. For catalog-only extensions, Vega opens the Import dialog or linked source instead.
+5. **`episodes.ts` (Optional)**: If it's a dynamic TV show, the app passes the `episodesLink` to `getEpisodes({ url })` to load the episodes for a season.
+6. **`stream.ts` (Streaming providers)**: When the user clicks "Play" on a movie or an episode, the app passes the final media link to `getStream({ link })`.
 
 ## 6. Dependencies and Error Handling
 - Use `axios` and `cheerio` provided in `providerContext`. Do NOT use `fetch` or import `axios`/`cheerio` globally, because the context objects are injected with special caching/interceptor logic by the Vega app.

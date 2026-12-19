@@ -27,3 +27,8 @@ We issue this notice to clarify that this repository operate like standard web b
 
 Providers can return `Stream.drm` for inline ClearKey or license-server DRM.
 See [DRM configuration, examples, and platform limits](docs/provider-drm.md).
+
+## Catalog providers & capabilities
+
+Providers can declare optional `capabilities`, configurable catalog `filters`/`customFilters`, enhanced `Post` metadata/IDs, and optional `getDetails()`.
+See [Provider capabilities & catalog extensions](docs/provider-capabilities.md).
