@@ -21,6 +21,13 @@ type StreamArgs = {
 const MEDIA_RE =
   /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4|mkv|webm)(?:\?[^\s"'<>\\]*)?/gi;
 
+const PLAY_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+function uaOf(ctx: ProviderContext): string {
+  return ctx.commonHeaders?.["User-Agent"] || PLAY_UA;
+}
+
 function encodeBase(c: number, a: number): string {
   const prefix = c >= a ? encodeBase(Math.floor(c / a), a) : "";
   const rem = c % a;
@@ -185,9 +192,7 @@ async function expandHlsQualities(
   try {
     const res = await ctx.axios.get(stream.link, {
       headers: { ...ctx.commonHeaders, ...(stream.headers || {}) },
-      signal,
-      responseType: "text",
-      transformResponse: [(d: any) => d],
+      timeout: 10000,
     });
     const playlist = String(res.data ?? "");
     if (!playlist.includes("#EXTM3U") || !playlist.includes("#EXT-X-STREAM-INF")) {
@@ -195,11 +200,24 @@ async function expandHlsQualities(
     }
     const variants = parseHlsVariants(playlist, stream.link);
     if (!variants.length) return [stream];
-    return variants.map((v) => ({
+    // Keep the original master playlist as the primary (player-negotiated)
+    // stream, and add each variant as an explicit quality option.
+    const master: Stream = {
       ...stream,
-      link: v.link,
-      ...(v.quality ? { quality: v.quality } : {}),
-    }));
+      ...(variants.length === 1 && variants[0].quality
+        ? { quality: variants[0].quality }
+        : {}),
+    };
+    return [
+      master,
+      ...variants
+        .filter((v) => v.link !== stream.link)
+        .map((v) => ({
+          ...stream,
+          link: v.link,
+          ...(v.quality ? { quality: v.quality } : {}),
+        })),
+    ];
   } catch {
     return [stream];
   }
@@ -242,7 +260,7 @@ async function resolveStreamlare(
       headers: {
         Referer: `${originOf(candidate.url)}/`,
         Origin: originOf(candidate.url),
-        "User-Agent": ctx.commonHeaders?.["User-Agent"],
+        "User-Agent": uaOf(ctx),
       },
     });
   }
@@ -260,19 +278,22 @@ async function resolvePlayerLareApi(
   if (!idMatch) return [];
   const id = idMatch[1];
   const origin = originOf(candidate.url);
-  const body = new URLSearchParams({ hash: id, r: postUrl });
+  // Proven pattern (extractors/zypter.ts): URLSearchParams object passed
+  // directly, r = embed origin, no AbortSignal on the POST.
+  const body = new URLSearchParams({ hash: id, r: origin });
   const res = await ctx.axios.post(
     `${origin}/player/index.php?data=${encodeURIComponent(id)}&do=getVideo`,
-    body.toString(),
+    body,
     {
       headers: {
-        ...ctx.commonHeaders,
-        Referer: candidate.url,
-        "X-Requested-With": "XMLHttpRequest",
+        Accept: "*/*",
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        Origin: origin,
+        Referer: candidate.url,
+        "User-Agent": uaOf(ctx),
+        "X-Requested-With": "XMLHttpRequest",
       },
-      signal,
-      transformResponse: [(d: any) => d],
+      timeout: 10000,
     },
   );
   let data: any = res.data;
@@ -294,7 +315,7 @@ async function resolvePlayerLareApi(
       headers: {
         Referer: `${origin}/`,
         Origin: origin,
-        "User-Agent": ctx.commonHeaders?.["User-Agent"],
+        "User-Agent": uaOf(ctx),
       },
     },
   ];
@@ -305,7 +326,7 @@ async function resolvePlayerLareApi(
         server: candidate.server || "Streamwish",
         link: dl,
         type: extOf(dl),
-        headers: { Referer: `${origin}/`, "User-Agent": ctx.commonHeaders?.["User-Agent"] },
+        headers: { Referer: `${origin}/`, "User-Agent": uaOf(ctx) },
       });
     }
   }
@@ -342,7 +363,7 @@ async function resolvePackedHost(
         headers: {
           Referer: `${originOf(candidate.url)}/`,
           Origin: originOf(candidate.url),
-          "User-Agent": ctx.commonHeaders?.["User-Agent"],
+          "User-Agent": uaOf(ctx),
         },
       });
     }
@@ -404,7 +425,7 @@ async function resolveFilelions(
       server: candidate.server || "Filelions",
       link: resolved,
       type: ext,
-      headers: { Referer: `${originOf(action)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+      headers: { Referer: `${originOf(action)}/`, "User-Agent": uaOf(ctx) },
     });
   }
   for (const link of direct) {
@@ -412,7 +433,7 @@ async function resolveFilelions(
       server: candidate.server || "Filelions",
       link,
       type: extOf(link) || "mp4",
-      headers: { Referer: `${originOf(action)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+      headers: { Referer: `${originOf(action)}/`, "User-Agent": uaOf(ctx) },
     });
   }
   return out;
@@ -454,7 +475,7 @@ async function resolveDownloadHost(
         server: candidate.server || "Download",
         link: finalUrl,
         type: ext,
-        headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+        headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": uaOf(ctx) },
       },
     ];
   }
@@ -464,7 +485,7 @@ async function resolveDownloadHost(
         server: candidate.server || "Download",
         link: finalUrl,
         type: ext || "mp4",
-        headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+        headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": uaOf(ctx) },
       },
     ];
   }
@@ -477,7 +498,7 @@ async function resolveDownloadHost(
       server: candidate.server || "Download",
       link,
       type: extOf(link),
-      headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": commonHeaders?.["User-Agent"] },
+      headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": uaOf(ctx) },
     }));
 }
 
