@@ -573,8 +573,16 @@ export const getStream = async ({
     seen.clear();
     add(expanded);
 
-    // Every torrent quality listed on the page (1080p/720p/480p/...).
-    add(collectTorrentStreams($));
+    // Torrent qualities are opt-in: without a torrent/debrid setup in the
+    // app they fail with "file not found", so they are hidden by default.
+    let showTorrents = false;
+    try {
+      showTorrents =
+        (await providerContext.kvStore?.get<boolean>("showTorrents")) === true;
+    } catch {}
+    if (showTorrents) {
+      add(collectTorrentStreams($));
+    }
 
     if (isDownload) {
       const rank = (s: Stream) => (s.type === "m3u8" ? 1 : 0);
