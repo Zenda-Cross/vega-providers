@@ -630,5 +630,15 @@
     "disabled": false,
     "hasSettings": true,
     "moduleVersionHeader": true
+  },
+  {
+    "display_name": "ArrowTV",
+    "value": "arrowtv",
+    "version": "1.0",
+    "icon": "https://cdn.jsdelivr.net/gh/jaswanthsanjay88/vega-providers@main/assets/arrowtv.png",
+    "type": "english",
+    "disabled": false,
+    "hasSettings": true,
+    "moduleVersionHeader": true
   }
 ]
