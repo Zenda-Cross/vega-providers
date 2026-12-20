@@ -164,13 +164,17 @@ test("getStream resolves punkflix HLS master + variants + remux with cinezo refe
   const streams = await getStream({ link: "/movie/693134", providerContext: ctx });
   const apiCall = seen.find((s) => s.url.includes("punkflix.net/movie/"));
   assert.ok(apiCall, "punkflix json fetched");
-  assert.equal(streams.length, 3, "master + 1080 variant + remux");
+  assert.equal(streams.length, 2, "play mode: master + 1080 variant only (no remux download file)");
+  assert.ok(streams.every((s) => s.type === "m3u8"));
   const master = streams.find((s) => s.link.includes("index.m3u8"));
   assert.ok(master);
   assert.equal(master.type, "m3u8");
   assert.equal(master.quality, "2160");
   assert.equal(master.subtitles?.length, 1);
   assert.ok(streams.some((s) => s.quality === "1080" && s.type === "m3u8"));
-  assert.ok(streams.some((s) => s.type === "mkv" && s.link.includes("/a/123/")));
   assert.ok(streams.every((s) => (s.headers?.Referer || "").includes("player.cinezo.live")));
+
+  const dl = await getStream({ link: "/movie/693134", providerContext: ctx, isDownload: true });
+  assert.ok(dl.some((s) => s.type === "mkv" && s.link.includes("/a/123/")), "remux offered for downloads");
+  assert.equal(dl[0].type, "mkv", "remux sorts first for downloads");
 });

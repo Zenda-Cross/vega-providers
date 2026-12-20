@@ -196,7 +196,10 @@ export const getStream = async ({
         headers: streamHeaders,
       });
     }
-    if (remuxUrl) {
+    if (remuxUrl && isDownload) {
+      // Remux is a direct-download file (mkv): Vega refuses to play
+      // direct-download streams in its player ("try online servers"),
+      // so only offer it when the user actually asked to download.
       const container = normalizeText(data?.container || extOf(remuxUrl) || "mkv").toLowerCase();
       streams.push({
         server: `${serverLabel} Remux`,
