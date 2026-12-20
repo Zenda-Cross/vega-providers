@@ -29,6 +29,29 @@ export function absoluteUrl(
   }
 }
 
+const MIRROR_CANDIDATES = [
+  DEFAULT_BASE_URL,
+  "https://5movierulz.boutique",
+  "https://www.5movierulz.cyou",
+  "https://5movierulz.cyou",
+  "https://www.5movierulz.com",
+  "https://www.movierulz.boutique",
+];
+
+let primaryChecked = false;
+let resolvedCache: string | undefined;
+
+async function looksLikeMovieRulz(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { redirect: "follow" });
+    if (!res?.ok && res?.status !== 200) return false;
+    const text = (await res.text()).slice(0, 20000);
+    return /MovieRulz/i.test(text);
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveBaseUrl(
   providerContext?: ProviderContext,
 ): Promise<string> {
@@ -41,6 +64,35 @@ export async function resolveBaseUrl(
       return trimBaseUrl(cleaned);
     }
   } catch {}
+
+  if (resolvedCache) return resolvedCache;
+  try {
+    const cached = await providerContext?.kvStore?.get<string>(
+      "resolvedBaseUrl",
+    );
+    const cleaned = cleanUrl(cached);
+    if (cleaned && /^https?:\/\//i.test(cleaned)) {
+      resolvedCache = trimBaseUrl(cleaned);
+      return resolvedCache;
+    }
+  } catch {}
+
+  if (!primaryChecked) {
+    primaryChecked = true;
+    if (await looksLikeMovieRulz(DEFAULT_BASE_URL)) {
+      resolvedCache = DEFAULT_BASE_URL;
+      return resolvedCache;
+    }
+    for (const candidate of MIRROR_CANDIDATES.slice(1)) {
+      if (await looksLikeMovieRulz(candidate)) {
+        resolvedCache = trimBaseUrl(candidate);
+        try {
+          await providerContext?.kvStore?.set("resolvedBaseUrl", resolvedCache);
+        } catch {}
+        return resolvedCache;
+      }
+    }
+  }
   return DEFAULT_BASE_URL;
 }
 

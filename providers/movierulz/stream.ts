@@ -240,6 +240,7 @@ async function resolveStreamlare(
   candidate: Candidate,
   postUrl: string,
   signal?: AbortSignal,
+  sizeQuality?: Record<string, string>,
 ): Promise<Stream[]> {
   const res = await getWithWAF(candidate.url, ctx, { Referer: postUrl }, signal);
   const html = String(res.data ?? "");
@@ -252,11 +253,21 @@ async function resolveStreamlare(
     ? [cleanUrl(sourceMatch[1])]
     : mediaUrlsFromText(html);
 
+  // Label quality by matching the file size in the embed page title
+  // (e.g. "...700MB...") against the post's torrent size->quality rows.
+  const titleText = html.match(/<title>([^<]+)<\/title>/i)?.[1] || "";
+  const sizeMatch = titleText.match(/([\d.]+)\s*(GB|MB)/i);
+  const sizeKey = sizeMatch
+    ? `${sizeMatch[1]}${sizeMatch[2].toLowerCase()}`
+    : "";
+  const quality = sizeKey ? sizeQuality?.[sizeKey] : undefined;
+
   for (const link of media) {
     out.push({
       server: candidate.server || "Streamlare",
       link,
       type: "m3u8",
+      ...(quality ? { quality } : {}),
       headers: {
         Referer: `${originOf(candidate.url)}/`,
         Origin: originOf(candidate.url),
@@ -371,7 +382,9 @@ async function resolvePackedHost(
   return out;
 }
 
-// Filelions family: /f/{id} page -> /download/{id} page -> POST form -> file.
+// Filelions family: the /f/{id} page's packed player yields a direct HLS
+// master (no captcha). The /download POST flow is reCAPTCHA-gated, so it is
+// only a fallback.
 async function resolveFilelions(
   ctx: ProviderContext,
   candidate: Candidate,
@@ -382,7 +395,32 @@ async function resolveFilelions(
   const headers = { ...commonHeaders, Referer: postUrl };
 
   const page = await getWithWAF(candidate.url, ctx, { Referer: postUrl }, signal);
-  const $page = cheerio.load(String(page.data ?? ""));
+  const pageHtml = String(page.data ?? "");
+
+  const packedTexts = [pageHtml, ...unpackPackedScripts(pageHtml)].map((t) =>
+    t.replace(/\\\//g, "/"),
+  );
+  const packedOut: Stream[] = [];
+  const packedSeen = new Set<string>();
+  for (const text of packedTexts) {
+    for (const link of mediaUrlsFromText(text)) {
+      if (packedSeen.has(link)) continue;
+      packedSeen.add(link);
+      packedOut.push({
+        server: candidate.server || "Filelions",
+        link,
+        type: extOf(link) || "m3u8",
+        headers: {
+          Referer: `${originOf(candidate.url)}/`,
+          Origin: originOf(candidate.url),
+          "User-Agent": uaOf(ctx),
+        },
+      });
+    }
+  }
+  if (packedOut.length) return packedOut;
+
+  const $page = cheerio.load(pageHtml);
   const downloadHref =
     cleanUrl($page('textarea a[href*="/download/"]').attr("href")) ||
     String(page.data ?? "").match(/https?:\/\/[^\s"'<>]+\/download\/[A-Za-z0-9_]+/)?.[0] ||
@@ -464,42 +502,66 @@ async function resolveDownloadHost(
     transformResponse: [(d: any) => d],
   });
 
-  const finalUrl = cleanUrl(finalUrlOf(res, downloadUrl));
   const body = String(res.data ?? "");
+  const server = candidate.server || "Download";
+  const mkStream = (link: string, type: string): Stream => ({
+    server,
+    link,
+    type,
+    headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": uaOf(ctx) },
+  });
+
+  // Step 2: the token page links to /dl?code=...&token=... which 302s to the
+  // signed file URL. Never GET the file body in the sandbox — HEAD only.
+  const $token = cheerio.load(body);
+  const dlHref =
+    cleanUrl($token('a[href*="/dl?"]').first().attr("href")) ||
+    body.match(/href=["']([^"']*\/dl\?[^"']+)["']/)?.[1] ||
+    "";
+  if (dlHref) {
+    const dlUrl = absoluteUrl(dlHref, candidate.url);
+    const titleExt =
+      html.match(/\.(mkv|mp4|avi|webm)\b/i)?.[1]?.toLowerCase() || "";
+    try {
+      const dlRes = await axios.get(dlUrl, {
+        headers: { ...commonHeaders, Referer: downloadUrl },
+        signal,
+        maxRedirects: 0,
+        validateStatus: () => true,
+        responseType: "text",
+        transformResponse: [(d: any) => d],
+      });
+      const location =
+        cleanUrl(dlRes.headers?.location || dlRes.headers?.Location || "");
+      const signed = location ? absoluteUrl(location, dlUrl) : "";
+      if (signed) {
+        const signedExt = extOf(signed) || titleExt;
+        if (extOf(signed)) return [mkStream(signed, extOf(signed))];
+        let finalUrl = signed;
+        try {
+          const head = await axios.head(signed, {
+            headers: { ...ctx.commonHeaders, Referer: downloadUrl },
+            signal,
+          });
+          finalUrl =
+            cleanUrl(finalUrlOf(head, signed)) || signed;
+        } catch {}
+        return [mkStream(finalUrl, extOf(finalUrl) || signedExt || "mkv")];
+      }
+    } catch {}
+  }
+
+  const finalUrl = cleanUrl(finalUrlOf(res, downloadUrl));
   const ext = extOf(finalUrl);
   const contentType = String(res.headers?.["content-type"] || "");
-
-  if (ext && finalUrl !== downloadUrl) {
-    return [
-      {
-        server: candidate.server || "Download",
-        link: finalUrl,
-        type: ext,
-        headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": uaOf(ctx) },
-      },
-    ];
-  }
+  if (ext && finalUrl !== downloadUrl) return [mkStream(finalUrl, ext)];
   if (/^(video|application\/octet-stream)/i.test(contentType) && finalUrl !== downloadUrl) {
-    return [
-      {
-        server: candidate.server || "Download",
-        link: finalUrl,
-        type: ext || "mp4",
-        headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": uaOf(ctx) },
-      },
-    ];
+    return [mkStream(finalUrl, ext || "mp4")];
   }
 
   const refresh = body.match(/url=([^"'\s>]+)/i)?.[1];
   const direct = refresh ? [cleanUrl(refresh)] : mediaUrlsFromText(body);
-  return direct
-    .filter((link) => extOf(link))
-    .map((link) => ({
-      server: candidate.server || "Download",
-      link,
-      type: extOf(link),
-      headers: { Referer: `${originOf(candidate.url)}/`, "User-Agent": uaOf(ctx) },
-    }));
+  return direct.filter((link) => extOf(link)).map((link) => mkStream(link, extOf(link)));
 }
 
 function classify(url: string): "streamlare" | "packed" | "filelions" | "download" | "unknown" {
@@ -546,11 +608,18 @@ export const getStream = async ({
       }
     };
 
+    const sizeQuality: Record<string, string> = {};
+    for (const t of collectTorrentStreams($)) {
+      if (t.tag && t.quality) {
+        sizeQuality[t.tag.replace(/\s+/g, "").toLowerCase()] = t.quality;
+      }
+    }
+
     for (const candidate of candidates) {
       try {
         switch (classify(candidate.url)) {
           case "streamlare":
-            add(await resolveStreamlare(providerContext, candidate, postUrl, signal));
+            add(await resolveStreamlare(providerContext, candidate, postUrl, signal, sizeQuality));
             break;
           case "packed":
             add(await resolvePackedHost(providerContext, candidate, postUrl, signal));

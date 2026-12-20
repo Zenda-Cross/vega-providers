@@ -72,6 +72,9 @@ function parseCards(
       normalizeText(anchor.attr("title")) ||
       normalizeText(imageElement.attr("alt"));
 
+    const yearMatch = title.match(/\((\d{4})\)/);
+    const isSeries = /\bseason\s*\d+\b|\bS\d{1,2}\s*\(/i.test(title);
+
     posts.push({
       title,
       link,
@@ -79,6 +82,9 @@ function parseCards(
         imageElement.attr("src") || imageElement.attr("data-src"),
         baseUrl,
       ),
+      id: postUrl.pathname.split("/").pop() || link,
+      type: isSeries ? "series" : "movie",
+      ...(yearMatch ? { year: Number(yearMatch[1]) } : {}),
     });
   });
 
@@ -113,15 +119,16 @@ export const getSearchPosts = async ({
   try {
     const baseUrl = await resolveBaseUrl(providerContext);
     const currentPage = normalizePage(page);
-    const url = `${trimBaseUrl(baseUrl)}/search_movies?s=${encodeURIComponent(query)}`;
+    const url =
+      currentPage > 1
+        ? `${trimBaseUrl(baseUrl)}/search_movies/page/${currentPage}?s=${encodeURIComponent(query)}`
+        : `${trimBaseUrl(baseUrl)}/search_movies?s=${encodeURIComponent(query)}`;
     const response = await getWithWAF(url, providerContext, {}, signal);
-    const posts = parseCards(
+    return parseCards(
       String(response.data ?? ""),
       baseUrl,
       providerContext.cheerio,
     );
-    // Search pagination on the site is not exposed in the form; page 1 only.
-    return currentPage > 1 ? [] : posts;
   } catch (error) {
     throwProviderError(PROVIDER_NAME, "search posts", error);
   }
