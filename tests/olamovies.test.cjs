@@ -18,7 +18,7 @@ function transform(file) {
 
 const extractorMocks = {
   hubcloudExtractor: async () => [
-    { server: "HubCloud", link: "https://hubcloud.example/drive/file.mkv", type: "mkv" },
+    { server: "GDrive (download only)", link: "https://hubcloud.example/drive/file.mkv", type: "mkv" },
   ],
   vegadriveExtractor: async () => [],
   gofileExtractor: async () => ({ link: "https://gofile.example/file.mkv", token: "t" }),
@@ -170,6 +170,6 @@ test("getStream resolves gate link through hubcloud extractor with quality hint"
     providerContext: ctx,
   });
   assert.equal(streams.length, 1);
-  assert.equal(streams[0].server, "HubCloud");
+  assert.equal(streams[0].server, "GDrive", "'(download only)' suffix stripped so Vega treats it as streamable");
   assert.equal(streams[0].quality, "720");
 });

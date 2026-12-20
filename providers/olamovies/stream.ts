@@ -84,11 +84,19 @@ type ResolveState = {
 
 function addStream(state: ResolveState, stream: Stream) {
   if (!stream?.link || !/^https?:\/\//i.test(stream.link)) return;
-  const key = `${stream.server}|${stream.link}`;
+  // Vega treats servers named "... (download only)" as non-streamable.
+  // Google-drive/CDN mirror links returned by extractors carry that suffix,
+  // which makes every server show as download-only. Strip it so they play
+  // in-app like other providers' direct CDN streams.
+  const server =
+    normalizeText(stream.server).replace(/\s*\(download only\)\s*$/i, "").trim() ||
+    stream.server;
+  const key = `${server}|${stream.link}`;
   if (state.seen.has(key)) return;
   state.seen.add(key);
   state.streams.push({
     ...stream,
+    server,
     type: stream.type || extOf(stream.link) || "mp4",
     quality: stream.quality || state.qualityHint || qualityFromUrl(stream.link),
   });
