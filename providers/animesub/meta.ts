@@ -279,6 +279,19 @@ async function getMalInfo(
   providerContext: ProviderContext,
 ): Promise<Info> {
   let kitsuId = await resolveKitsuIdFromMal(malId, providerContext);
+  // Stable links omit the display title. Only look it up if the direct
+  // mapping failed and we need the existing title-search fallback.
+  if (!kitsuId && !title && /^\d+$/.test(malId)) {
+    try {
+      const page = await providerContext.axios.get(
+        `https://myanimelist.net/anime/${malId}`,
+        { headers: providerContext.commonHeaders, timeout: 6000 },
+      );
+      const $ = providerContext.cheerio.load(page.data);
+      title = $("h1.title-name strong").first().text().trim() ||
+        $('meta[property="og:title"]').attr("content")?.trim();
+    } catch {}
+  }
   if (!kitsuId && title) {
     try {
       const searchRes = await providerContext.axios.get(

@@ -34,7 +34,8 @@ function parseMalTopAnime(
 
     posts.push({
       title,
-      link: JSON.stringify({ malId, title, image, type: "series" }),
+      link: `mal:${malId}`,
+      ids: { mal: Number(malId) },
       image,
       tag,
     });
@@ -69,7 +70,8 @@ function parseMalSeasonal(
 
     allSeasonal.push({
       title,
-      link: JSON.stringify({ malId, title, image, type: "series" }),
+      link: `mal:${malId}`,
+      ids: { mal: Number(malId) },
       image,
       tag,
     });
@@ -105,7 +107,8 @@ function parseMalGenre(
 
     posts.push({
       title,
-      link: JSON.stringify({ malId, title, image, type: "series" }),
+      link: `mal:${malId}`,
+      ids: { mal: Number(malId) },
       image,
       tag,
     });
@@ -261,10 +264,11 @@ export const getSearchPosts = async function ({
         const score = $(el).find("td:nth-child(5)").text().trim();
         const tag = score && score !== "N/A" ? `${score}★` : undefined;
 
-        if (!posts.some((p) => p.title.toLowerCase() === title.toLowerCase())) {
+        if (!posts.some((p) => p.ids?.mal === Number(malId))) {
           posts.push({
             title,
-            link: JSON.stringify({ malId, title, image, type: "series" }),
+            link: `mal:${malId}`,
+            ids: { mal: Number(malId) },
             image,
             tag,
           });

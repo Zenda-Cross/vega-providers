@@ -30,6 +30,28 @@ Omit `capabilities` to keep legacy regular provider behavior (`["catalog", "stre
 - Catalog-only extensions appear in **Extensions** with a **Catalog** badge and test only the `catalog` and `posts` stages.
 - `episodes.ts` and `settings.ts` remain optional for all providers.
 
+## Stable links and older saved items
+
+Use the same stable title link in every catalog and search result. Keep display names and artwork in the post fields. Keep accepting historical links in `getMeta` so older watchlists and downloads can open.
+
+Mobile providers that previously used JSON links can declare `linkIdentity` in their manifest entry. Older clients ignore this optional field.
+
+```json
+{
+  "linkIdentity": {
+    "titleField": "showId",
+    "titlePrefix": "show:",
+    "episodeField": "videoId",
+    "episodePrefix": "video:",
+    "seriesSeparator": ":"
+  }
+}
+```
+
+This example matches a legacy `{"showId":"42","poster":"old.jpg"}` with `show:42`. The optional episode fields match the complete ID in payloads such as `{"videoId":"video:42:10"}`. Choose a globally unique episode prefix because older progress records store only the raw episode link.
+
+Set `seriesSeparator` only when the portion before the final separator uniquely identifies the series. That allows a fallback catalog with a different link format to match the same series using its episodes. Two conflicting explicit title IDs remain separate.
+
 ## Single-file catalog-only extensions
 
 When `posts.ts` is omitted for a catalog-only extension, export `getPosts` (and optionally `getDetails` / `getSearchPosts`) directly from `catalog.ts`. Vega does not auto-invoke handler exports when reading `catalog` or `genres`.

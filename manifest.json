@@ -457,7 +457,14 @@
   {
     "display_name": "AnimeSub+",
     "value": "animesub",
-    "version": "1.9",
+    "version": "2.0",
+    "linkIdentity": {
+      "titleField": "malId",
+      "titlePrefix": "mal:",
+      "episodeField": "kitsuId",
+      "episodePrefix": "kitsu:",
+      "seriesSeparator": ":"
+    },
     "icon": "https://animesub.duckdns.org/assets/logo.png",
     "type": "anime",
     "disabled": false,
