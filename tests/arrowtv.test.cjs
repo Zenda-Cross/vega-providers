@@ -159,18 +159,27 @@ test("getStream resolves punkflix HLS master + variants + remux with cinezo refe
     const u = String(url);
     if (u.includes("punkflix.net/movie/")) return { data: PUNKFLIX_JSON, headers: {} };
     if (u.includes("media.punkflix.net/s/abc/index.m3u8")) return { data: MASTER_M3U8, headers: {} };
+    if (u.includes("q.vidgold.vip")) return { data: "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6,\nseg.ts\n", headers: {} };
+    if (u.includes("yenime.net") && u.includes("sources=scarlet")) {
+      return { data: { source: { url: "https://yenime.example/scarlet/index.m3u8" } }, headers: {} };
+    }
+    if (u.includes("proxy1.flikhub.net/subtitles/")) {
+      return { data: [{ label: "English", file: "https://subs.example/en.srt", type: "srt" }], headers: {} };
+    }
     return { data: "", headers: {} };
   });
   const streams = await getStream({ link: "/movie/693134", providerContext: ctx });
   const apiCall = seen.find((s) => s.url.includes("punkflix.net/movie/"));
   assert.ok(apiCall, "punkflix json fetched");
-  assert.equal(streams.length, 2, "play mode: master + 1080 variant only (no remux download file)");
+  assert.equal(streams.length, 4, "play mode: master + variant + Anne + Scarlet (no remux download file)");
   assert.ok(streams.every((s) => s.type === "m3u8"));
-  const master = streams.find((s) => s.link.includes("index.m3u8"));
+  const master = streams.find((s) => s.link.includes("index.m3u8") && s.server === "Jennifer 4K");
   assert.ok(master);
   assert.equal(master.type, "m3u8");
   assert.equal(master.quality, "2160");
-  assert.equal(master.subtitles?.length, 1);
+  assert.equal(master.subtitles?.length, 2, "punkflix + flikhub subtitles merged");
+  assert.ok(streams.some((s) => s.server === "Anne"));
+  assert.ok(streams.some((s) => s.server === "Scarlet"));
   assert.ok(streams.some((s) => s.quality === "1080" && s.type === "m3u8"));
   assert.ok(streams.every((s) => (s.headers?.Referer || "").includes("player.cinezo.live")));
 

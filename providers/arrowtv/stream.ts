@@ -18,7 +18,14 @@ type StreamArgs = {
 
 const PLAY_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const CINEZO_REFERER = "https://player.cinezo.live/embed/movie/693134";
+
+// Embed-mode referer: punkflix/proxy media only serve with a
+// player.cinezo.live referer (verified: 403 without it).
+function embedReferer(target: { kind: string; tmdbId: string; season?: number; episode?: number }): string {
+  return target.kind === "tv"
+    ? `https://player.cinezo.live/embed/tv/${target.tmdbId}/${target.season ?? 1}/${target.episode ?? 1}`
+    : `https://player.cinezo.live/embed/movie/${target.tmdbId}`;
+}
 
 function uaOf(ctx: ProviderContext): string {
   return ctx.commonHeaders?.["User-Agent"] || PLAY_UA;
@@ -129,6 +136,145 @@ async function expandHls(
   }
 }
 
+type Target =
+  | { kind: "movie"; tmdbId: string }
+  | { kind: "tv"; tmdbId: string; season: number; episode: number };
+
+function classifyStreamUrl(url: string): string {
+  if (/\.mpd($|\?)/i.test(url)) return "mpd";
+  if (/\.m3u8($|\?)/i.test(url) || url.includes("/hls") || url.includes("playlist")) return "m3u8";
+  return extOf(url) || "mp4";
+}
+
+async function fetchProxySource(
+  ctx: ProviderContext,
+  target: Target,
+  sourceId: string,
+  label: string,
+  signal?: AbortSignal,
+): Promise<Stream | null> {
+  const base =
+    sourceId === "scarlet"
+      ? "https://proxy.yenime.net"
+      : sourceId === "zendaya"
+        ? "https://proxy.yenime.net"
+        : "https://proxy1.flikhub.net";
+  const hevc = sourceId === "scarlet" ? "" : "&hevc=1";
+  const url =
+    target.kind === "movie"
+      ? `${base}/movie?id=${target.tmdbId}&mode=json&sources=${sourceId}${hevc}`
+      : `${base}/tv?id=${target.tmdbId}&season=${target.season}&episode=${target.episode}&mode=json&sources=${sourceId}${hevc}`;
+  try {
+    const res = await ctx.axios.get(url, {
+      headers: {
+        ...ctx.commonHeaders,
+        "User-Agent": uaOf(ctx),
+        Referer: embedReferer(target),
+        Accept: "application/json, text/plain, */*",
+      },
+      signal,
+      timeout: 20000,
+    });
+    const data: any = typeof res.data === "string" ? JSON.parse(res.data) : res.data;
+    const link = cleanUrl(
+      data?.source?.url ||
+        data?.url ||
+        data?.file ||
+        data?.sources?.[0]?.file ||
+        data?.sources?.[0]?.url ||
+        "",
+    );
+    if (!link || !/^https?:\/\//i.test(link)) return null;
+    return {
+      server: label,
+      link,
+      type: classifyStreamUrl(link),
+      headers: {
+        Referer: embedReferer(target),
+        Origin: "https://player.cinezo.live",
+        "User-Agent": uaOf(ctx),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAnneSource(
+  ctx: ProviderContext,
+  target: Target,
+  signal?: AbortSignal,
+): Promise<Stream | null> {
+  const url =
+    target.kind === "movie"
+      ? `https://q.vidgold.vip/pk/movie/${target.tmdbId}/index.m3u8`
+      : `https://q.vidgold.vip/pk/tv/${target.tmdbId}/${target.season}/${target.episode}/index.m3u8`;
+  try {
+    const res = await ctx.axios.get(url, {
+      headers: { ...ctx.commonHeaders, "User-Agent": uaOf(ctx), Referer: embedReferer(target) },
+      signal,
+      timeout: 20000,
+    });
+    const text = String(res.data ?? "");
+    if (!text.startsWith("#EXTM3U")) return null;
+    const finalUrl =
+      (res as any)?.request?.responseURL ||
+      (res as any)?.request?.res?.responseUrl ||
+      url;
+    return {
+      server: "Anne",
+      link: cleanUrl(finalUrl),
+      type: "m3u8",
+      headers: {
+        Referer: embedReferer(target),
+        Origin: "https://player.cinezo.live",
+        "User-Agent": uaOf(ctx),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchFlikhubSubtitles(
+  ctx: ProviderContext,
+  target: Target,
+  signal?: AbortSignal,
+): Promise<TextTracks> {
+  const url =
+    target.kind === "movie"
+      ? `https://proxy1.flikhub.net/subtitles/movie/${target.tmdbId}`
+      : `https://proxy1.flikhub.net/subtitles/tv/${target.tmdbId}`;
+  try {
+    const res = await ctx.axios.get(url, {
+      headers: {
+        ...ctx.commonHeaders,
+        "User-Agent": uaOf(ctx),
+        Referer: embedReferer(target),
+        Accept: "application/json, text/plain, */*",
+      },
+      signal,
+      timeout: 15000,
+    });
+    const data: any = typeof res.data === "string" ? JSON.parse(res.data) : res.data;
+    const list = Array.isArray(data) ? data : data?.subtitles || [];
+    return list
+      .filter((s: any) => s?.file)
+      .slice(0, 30)
+      .map((s: any) => ({
+        title: normalizeText(s.label || s.language || "Subtitles"),
+        language: normalizeText(s.label || s.language || "eng"),
+        type:
+          normalizeText(s.type).toLowerCase() === "vtt"
+            ? ("text/vtt" as const)
+            : ("application/x-subrip" as const),
+        uri: cleanUrl(s.file),
+      }));
+  } catch {
+    return [];
+  }
+}
+
 export const getStream = async ({
   link,
   signal,
@@ -140,74 +286,103 @@ export const getStream = async ({
     const target = parseTarget(link, baseUrl);
     if (!target) throw new Error(`Invalid link: ${link}`);
 
-    const apiUrl =
-      target.kind === "movie"
-        ? `https://punkflix.net/movie/${target.tmdbId}.json`
-        : `https://punkflix.net/tv/${target.tmdbId}/${target.season}/${target.episode}.json`;
-
-    const headers = {
-      ...providerContext.commonHeaders,
-      "User-Agent": uaOf(providerContext),
-      Referer: CINEZO_REFERER,
-    };
-
-    const res = await providerContext.axios.get(apiUrl, {
-      headers,
-      signal,
-      timeout: 25000,
-    });
-    const data: any =
-      typeof res.data === "string" ? JSON.parse(res.data) : res.data;
-    const streamObj = data?.stream || {};
-    const hlsUrl = cleanUrl(streamObj.original || streamObj.hls || "");
-    const remuxUrl = cleanUrl(streamObj.remux || "");
-    if (!hlsUrl && !remuxUrl) {
-      throw new Error("No playable stream found for this title");
-    }
-
-    const quality = qualityFromResolution(data?.quality?.resolution);
-    const serverLabel = "Jennifer 4K";
+    const referer = embedReferer(target);
     const streamHeaders = {
-      Referer: CINEZO_REFERER,
+      Referer: referer,
       Origin: "https://player.cinezo.live",
       "User-Agent": uaOf(providerContext),
     };
+    const headers = {
+      ...providerContext.commonHeaders,
+      "User-Agent": uaOf(providerContext),
+      Referer: referer,
+    };
 
-    const subtitles: TextTracks | undefined = Array.isArray(data?.subtitles)
-      ? data.subtitles
+    const streams: Stream[] = [];
+    const seenLinks = new Set<string>();
+    const add = (s: Stream | null) => {
+      if (!s?.link || seenLinks.has(s.link)) return;
+      seenLinks.add(s.link);
+      streams.push(s);
+    };
+
+    // Embed source 1 (primary): Jennifer 4K via punkflix.
+    let punkflixSubs: TextTracks = [];
+    try {
+      const apiUrl =
+        target.kind === "movie"
+          ? `https://punkflix.net/movie/${target.tmdbId}.json`
+          : `https://punkflix.net/tv/${target.tmdbId}/${target.season}/${target.episode}.json`;
+      const res = await providerContext.axios.get(apiUrl, {
+        headers,
+        signal,
+        timeout: 25000,
+      });
+      const data: any =
+        typeof res.data === "string" ? JSON.parse(res.data) : res.data;
+      const streamObj = data?.stream || {};
+      const hlsUrl = cleanUrl(streamObj.original || streamObj.hls || "");
+      const remuxUrl = cleanUrl(streamObj.remux || "");
+      const quality = qualityFromResolution(data?.quality?.resolution);
+
+      if (Array.isArray(data?.subtitles)) {
+        punkflixSubs = data.subtitles
           .filter((s: any) => s?.url)
           .map((s: any) => ({
             title: normalizeText(s.title || s.language || "Subtitles"),
             language: normalizeText(s.language || s.title || "eng"),
             type: "text/vtt" as const,
             uri: cleanUrl(s.url),
-          }))
-      : undefined;
+          }));
+      }
 
-    const streams: Stream[] = [];
+      if (hlsUrl) {
+        add({
+          server: "Jennifer 4K",
+          link: hlsUrl,
+          type: "m3u8",
+          ...(quality ? { quality } : {}),
+          headers: streamHeaders,
+        });
+      }
+      if (remuxUrl && isDownload) {
+        // Remux is a direct-download file (mkv): Vega refuses to play
+        // direct-download streams in its player ("try online servers"),
+        // so only offer it when the user actually asked to download.
+        const container = normalizeText(data?.container || extOf(remuxUrl) || "mkv").toLowerCase();
+        add({
+          server: "Jennifer 4K Remux",
+          link: remuxUrl,
+          type: container === "mov" ? "mp4" : container || "mkv",
+          ...(quality ? { quality } : {}),
+          headers: streamHeaders,
+        });
+      }
+    } catch {}
 
-    if (hlsUrl) {
-      streams.push({
-        server: serverLabel,
-        link: hlsUrl,
-        type: "m3u8",
-        ...(quality ? { quality } : {}),
-        ...(subtitles?.length ? { subtitles } : {}),
-        headers: streamHeaders,
-      });
+    // Embed fallbacks (best-effort; some proxies geo/IP-restrict):
+    // Anne (vidgold HLS), Zendaya/Scarlet (yenime), Berlin/Sadie/LookMovie/MeowTV (flikhub).
+    add(await fetchAnneSource(providerContext, target, signal));
+    add(await fetchProxySource(providerContext, target, "zendaya", "Zendaya", signal));
+    add(await fetchProxySource(providerContext, target, "scarlet", "Scarlet", signal));
+    add(await fetchProxySource(providerContext, target, "berlin", "Berlin", signal));
+    add(await fetchProxySource(providerContext, target, "sadie", "Sadie (Hindi)", signal));
+    add(await fetchProxySource(providerContext, target, "lookmovie", "LookMovie", signal));
+    add(await fetchProxySource(providerContext, target, "meowtv", "MeowTV", signal));
+
+    if (!streams.length) {
+      throw new Error("No playable stream found for this title");
     }
-    if (remuxUrl && isDownload) {
-      // Remux is a direct-download file (mkv): Vega refuses to play
-      // direct-download streams in its player ("try online servers"),
-      // so only offer it when the user actually asked to download.
-      const container = normalizeText(data?.container || extOf(remuxUrl) || "mkv").toLowerCase();
-      streams.push({
-        server: `${serverLabel} Remux`,
-        link: remuxUrl,
-        type: container === "mov" ? "mp4" : container || "mkv",
-        ...(quality ? { quality } : {}),
-        headers: streamHeaders,
-      });
+
+    // Merge subtitle tracks (punkflix embedded + OpenSubtitles via flikhub).
+    const flikhubSubs = await fetchFlikhubSubtitles(providerContext, target, signal);
+    const subByUri = new Map<string, TextTracks[number]>();
+    for (const s of [...punkflixSubs, ...flikhubSubs]) subByUri.set(s.uri, s);
+    const allSubs: TextTracks = [...subByUri.values()];
+    if (allSubs.length) {
+      for (const s of streams) {
+        if (s.type === "m3u8") s.subtitles = allSubs;
+      }
     }
 
     const expanded: Stream[] = [];
