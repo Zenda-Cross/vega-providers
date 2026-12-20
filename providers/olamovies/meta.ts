@@ -95,8 +95,14 @@ export const getMeta = async ({ link, providerContext }: MetaArgs): Promise<Info
       html.match(/imdb\.com\/title\/(tt\d{7,8})/i)?.[1] ||
       html.match(/\/posters\/(tt\d{7,8})\//i)?.[1] ||
       "";
-    const rating = html.match(/IMDb rating\s*([\d.]+)/i)?.[1] ||
-      html.match(/★\s*([\d.]+)/)?.[1] ||
+    const imdbAnchorText = normalizeText(
+      $('a[href*="imdb.com"]').first().text(),
+    );
+    const rating =
+      imdbAnchorText.match(/★\s*([\d.]+)/)?.[1] ||
+      imdbAnchorText.match(/([\d.]+)\s*$/)?.[1] ||
+      html.match(/IMDb rating\\?\s*"?\s*([\d.]+)/i)?.[1] ||
+      html.match(/\\u2605\s*([\d.]+)/)?.[1] ||
       undefined;
 
     const items = parseDownloadItems(html);

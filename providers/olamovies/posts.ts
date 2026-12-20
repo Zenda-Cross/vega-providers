@@ -60,6 +60,16 @@ export function parseCards(
   $('a[href^="/movies/"], a[href^="/tv-series/"], a[href^="/tv-shows/"]').each(
     (_: number, element: any) => {
       const anchor = $(element);
+      // Cards live outside header/nav/sidebar chrome and carry a poster
+      // image plus a card title span; plain text links do not.
+      if (anchor.closest("header, nav, aside, footer").length) return;
+      if (!anchor.find("img").length) return;
+      if (
+        !anchor.find('span[class*="sr-only"]').length &&
+        !anchor.find("span[title]").length
+      ) {
+        return;
+      }
       const rawHref = cleanUrl(anchor.attr("href")).split("#")[0];
       if (!rawHref) return;
 
@@ -73,12 +83,18 @@ export function parseCards(
       if (seen.has(link)) return;
       seen.add(link);
 
+      const srOnlyTexts: string[] = [];
+      anchor.find('span[class*="sr-only"]').each((__: number, s: any) => {
+        const t = normalizeText($(s).text());
+        if (t && !/^imdb rating$/i.test(t)) srOnlyTexts.push(t);
+      });
+      srOnlyTexts.sort((a, b) => b.length - a.length);
       const fullTitle =
-        normalizeText(anchor.find('span[class*="sr-only"]').first().text()) ||
+        srOnlyTexts[0] ||
         normalizeText(anchor.find("span[title]").first().attr("title")) ||
         normalizeText(anchor.find("span[title]").first().text());
       const title = fullTitle || normalizeText(anchor.text());
-      if (!title) return;
+      if (!title || /^imdb rating$/i.test(title)) return;
 
       let image = "";
       anchor.find("img").each((__: number, img: any) => {
@@ -93,7 +109,21 @@ export function parseCards(
         );
       }
 
-      const ratingMatch = anchor.text().match(/IMDb rating\s*([\d.]+)/i);
+      let ratingValue: number | undefined;
+      anchor.find('span[class*="sr-only"]').each((__: number, s: any) => {
+        if (ratingValue !== undefined) return;
+        if (!/^imdb rating$/i.test(normalizeText($(s).text()))) return;
+        const badgeText = normalizeText($(s).parent().text())
+          .replace(/imdb rating/i, "")
+          .replace(/^imdb\s*/i, "")
+          .trim();
+        const m = badgeText.match(/^([\d.]+)$/);
+        if (m) {
+          const n = Number(m[1]);
+          if (Number.isFinite(n) && n > 0 && n <= 10) ratingValue = n;
+        }
+      });
+      const ratingMatch = ratingValue !== undefined ? [null, String(ratingValue)] : null;
       const yearMatch = title.match(/\((\d{4})\)/);
       const isSeries =
         link.startsWith("/tv-series/") || link.startsWith("/tv-shows/");
