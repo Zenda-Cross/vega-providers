@@ -24,6 +24,13 @@ function loadModule(file) {
     (key) => {
       if (key === "./helper") return loadModule(path.join(PROVIDER_DIR, "helper.ts"));
       if (key === "../types") return {};
+      if (key === "../extractors/vidbolt") {
+        return {
+          vidboltExtractor: async () => [
+            { server: "Orion", link: "https://img.rousav.tech/media/x/index.m3u8?api_key=k", type: "m3u8", quality: "1080" },
+          ],
+        };
+      }
       if (key === "../providerErrors") {
         return {
           throwProviderError: (provider, operation, error) => {
@@ -166,12 +173,18 @@ test("getStream resolves punkflix HLS master + variants + remux with cinezo refe
     if (u.includes("proxy1.flikhub.net/subtitles/")) {
       return { data: [{ label: "English", file: "https://subs.example/en.srt", type: "srt" }], headers: {} };
     }
+    if (u.includes("embed.vidrift.net/embed/")) {
+      return {
+        data: `<html><body><script>{"orionStreams":[{"url":"/api/orion/abc123/master.m3u8","type":"hls","provider":"Orion","rungs":[{"width":1150,"height":480}]}]}</script></body></html>`,
+        headers: {},
+      };
+    }
     return { data: "", headers: {} };
   });
   const streams = await getStream({ link: "/movie/693134", providerContext: ctx });
   const apiCall = seen.find((s) => s.url.includes("punkflix.net/movie/"));
   assert.ok(apiCall, "punkflix json fetched");
-  assert.equal(streams.length, 4, "play mode: master + variant + Anne + Scarlet (no remux download file)");
+  assert.equal(streams.length, 6, "play mode: master + variant + VidBolt + Anne + Scarlet + VidRift (no remux)");
   assert.ok(streams.every((s) => s.type === "m3u8"));
   const master = streams.find((s) => s.link.includes("index.m3u8") && s.server === "Jennifer 4K");
   assert.ok(master);
@@ -180,8 +193,14 @@ test("getStream resolves punkflix HLS master + variants + remux with cinezo refe
   assert.equal(master.subtitles?.length, 2, "punkflix + flikhub subtitles merged");
   assert.ok(streams.some((s) => s.server === "Anne"));
   assert.ok(streams.some((s) => s.server === "Scarlet"));
+  assert.ok(streams.some((s) => s.server.startsWith("VidBolt")), "VidBolt streams labeled");
+  assert.ok(streams.some((s) => s.server === "VidRift (Orion)" && s.quality === "480"));
   assert.ok(streams.some((s) => s.quality === "1080" && s.type === "m3u8"));
-  assert.ok(streams.every((s) => (s.headers?.Referer || "").includes("player.cinezo.live")));
+  assert.ok(
+    streams
+      .filter((s) => s.server.startsWith("Jennifer"))
+      .every((s) => (s.headers?.Referer || "").includes("player.cinezo.live")),
+  );
 
   const dl = await getStream({ link: "/movie/693134", providerContext: ctx, isDownload: true });
   assert.ok(dl.some((s) => s.type === "mkv" && s.link.includes("/a/123/")), "remux offered for downloads");

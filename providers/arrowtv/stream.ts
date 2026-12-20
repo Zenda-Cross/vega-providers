@@ -1,5 +1,6 @@
 import { ProviderContext, Stream, TextTracks } from "../types";
 import { throwProviderError } from "../providerErrors";
+import { vidboltExtractor } from "../extractors/vidbolt";
 import {
   PROVIDER_NAME,
   absoluteUrl,
@@ -275,6 +276,83 @@ async function fetchFlikhubSubtitles(
   }
 }
 
+async function fetchVidboltStreams(
+  ctx: ProviderContext,
+  target: Target,
+  signal?: AbortSignal,
+): Promise<Stream[]> {
+  const url =
+    target.kind === "movie"
+      ? `https://vidbolt.xyz/movie/${target.tmdbId}`
+      : `https://vidbolt.xyz/tv/${target.tmdbId}/${target.season}/${target.episode}`;
+  try {
+    const out = await vidboltExtractor(
+      url,
+      signal as AbortSignal,
+      ctx.axios,
+      ctx.cheerio,
+      {
+        ...ctx.commonHeaders,
+        "User-Agent": uaOf(ctx),
+        Referer: "https://vidbolt.xyz/",
+        Origin: "https://vidbolt.xyz",
+      },
+      ctx,
+    );
+    return (out || []).map((s: Stream) => ({
+      ...s,
+      server: s.server.toLowerCase().includes("vidbolt")
+        ? s.server
+        : `VidBolt · ${s.server}`,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchVidriftStream(
+  ctx: ProviderContext,
+  target: Target,
+  signal?: AbortSignal,
+): Promise<Stream | null> {
+  const embedUrl =
+    target.kind === "movie"
+      ? `https://embed.vidrift.net/embed/movie/${target.tmdbId}`
+      : `https://embed.vidrift.net/embed/tv/${target.tmdbId}/${target.season}/${target.episode}`;
+  try {
+    const res = await ctx.axios.get(embedUrl, {
+      headers: {
+        ...ctx.commonHeaders,
+        "User-Agent": uaOf(ctx),
+        Referer:
+          target.kind === "movie"
+            ? `https://arrowtv.net/watch/movie/${target.tmdbId}`
+            : `https://arrowtv.net/watch/tv/${target.tmdbId}?s=${target.season}&e=${target.episode}`,
+        Accept: "text/html,application/xhtml+xml,*/*",
+      },
+      signal,
+      timeout: 20000,
+    });
+    const html = String(res.data ?? "");
+    const urlMatch = html.match(/"url":"(\/api\/orion\/[^"]+\.m3u8)"/);
+    if (!urlMatch) return null;
+    const height = html.match(/"rungs":\[\{"width":\d+,"height":(\d+)\}\]/)?.[1];
+    return {
+      server: "VidRift (Orion)",
+      link: `https://embed.vidrift.net${urlMatch[1]}`,
+      type: "m3u8",
+      ...(height ? { quality: height } : {}),
+      headers: {
+        Referer: embedUrl,
+        Origin: "https://embed.vidrift.net",
+        "User-Agent": uaOf(ctx),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const getStream = async ({
   link,
   signal,
@@ -361,7 +439,11 @@ export const getStream = async ({
     } catch {}
 
     // Embed fallbacks (best-effort; some proxies geo/IP-restrict):
-    // Anne (vidgold HLS), Zendaya/Scarlet (yenime), Berlin/Sadie/LookMovie/MeowTV (flikhub).
+    // VidBolt (scraper API), Anne (vidgold HLS), Zendaya/Scarlet (yenime),
+    // Berlin/Sadie/LookMovie/MeowTV (flikhub), VidRift (Orion embed).
+    for (const s of await fetchVidboltStreams(providerContext, target, signal)) {
+      add(s);
+    }
     add(await fetchAnneSource(providerContext, target, signal));
     add(await fetchProxySource(providerContext, target, "zendaya", "Zendaya", signal));
     add(await fetchProxySource(providerContext, target, "scarlet", "Scarlet", signal));
@@ -369,6 +451,7 @@ export const getStream = async ({
     add(await fetchProxySource(providerContext, target, "sadie", "Sadie (Hindi)", signal));
     add(await fetchProxySource(providerContext, target, "lookmovie", "LookMovie", signal));
     add(await fetchProxySource(providerContext, target, "meowtv", "MeowTV", signal));
+    add(await fetchVidriftStream(providerContext, target, signal));
 
     if (!streams.length) {
       throw new Error("No playable stream found for this title");
