@@ -620,5 +620,15 @@
     "disabled": false,
     "hasSettings": true,
     "moduleVersionHeader": true
+  },
+  {
+    "display_name": "OlaMovies",
+    "value": "olamovies",
+    "version": "1.0",
+    "icon": "https://cdn.jsdelivr.net/gh/jaswanthsanjay88/vega-providers@main/assets/olamovies.png",
+    "type": "india",
+    "disabled": false,
+    "hasSettings": true,
+    "moduleVersionHeader": true
   }
 ]
