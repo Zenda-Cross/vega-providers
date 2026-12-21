@@ -210,5 +210,17 @@
   "ExtraFlix": {
     "name": "ExtraFlix",
     "url": "https://e15.extraflix.mobi"
+  },
+  "movierulz": {
+    "name": "MovieRulz",
+    "url": "https://www.5movierulz.boutique"
+  },
+  "olamovies": {
+    "name": "OlaMovies",
+    "url": "https://v7.olamovies.mov"
+  },
+  "arrowtv": {
+    "name": "ArrowTV",
+    "url": "https://arrowtv.net"
   }
 }
