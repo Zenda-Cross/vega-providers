@@ -224,6 +224,16 @@ export function decodeSeroval(payload: unknown): any {
         }
         return obj;
       }
+      case 25: {
+        const errObj: Record<string, any> = {};
+        if (node.i !== undefined) refs.set(node.i, errObj);
+        if (node.s && typeof node.s === "object") {
+          for (const [key, val] of Object.entries(node.s)) {
+            errObj[key] = deserialize(val);
+          }
+        }
+        return errObj;
+      }
       default:
         return undefined;
     }

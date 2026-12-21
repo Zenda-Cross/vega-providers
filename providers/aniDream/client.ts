@@ -20,7 +20,8 @@ export const SERVER_FNS = {
   BROWSE: "106b82f7a2b5783e3a3aed32e330e18e28a5006cded7804c38ebc41464230772",
   FACETS: "7dd851f9f94b2ba5d7b440193467da2d51e23e56e6b8cd5aceca6b64b1c0f780",
   INFO: "505b30ac55cdb92c6321f682548d2934b45f693f37b62f9b91007a836ebda9f9",
-  EPISODES: "33c4f1e3d3bb451ddccfbb87aeb0d7e52f86a1c8954c61f38d31ea4527593190",
+  EPISODES_SLICE:
+    "641378050d61f7781aab61adc35ba48ff1b8c52145236edbf9176fbe14099e4a",
   LOGO: "93a33c99c618cb82056a1920881e278e55fd392abd5d120d5a5fd0920c021cac",
   PLAYBACK: "5ebed94ee2be52c6280fe2b832298a7f8a78c1dc67d7f28b42231743b2ebde1a",
 } as const;
@@ -231,6 +232,82 @@ export function resolveConfidentAnimeSeason(titleInput: any): number | undefined
     ),
   ];
   return seasons.length === 1 ? seasons[0] : undefined;
+}
+
+const EPISODES_PAGE_LIMIT = 100;
+const EPISODES_CONCURRENCY = 4;
+
+interface EpisodesSliceResponse {
+  rows?: any[];
+  total?: number;
+  offset?: number;
+}
+
+export async function fetchAllEpisodes(
+  animeId: number,
+  options: {
+    providerContext: ProviderContext;
+    signal?: AbortSignal;
+    referer?: string;
+    baseUrl?: string;
+    timeout?: number;
+  },
+): Promise<any[]> {
+  const fetchSlice = (offset: number) =>
+    callServerFn<EpisodesSliceResponse>(
+      SERVER_FNS.EPISODES_SLICE,
+      {
+        id: animeId,
+        kind: "all",
+        query: "",
+        sort: "asc",
+        offset,
+        limit: EPISODES_PAGE_LIMIT,
+        at: null,
+      },
+      options,
+    );
+
+  const firstPage = await fetchSlice(0);
+  const firstRows = Array.isArray(firstPage?.rows) ? firstPage.rows : [];
+  if (firstRows.length === 0) return [];
+
+  const total = Number.isFinite(Number(firstPage?.total))
+    ? Number(firstPage?.total)
+    : firstRows.length;
+
+  const byNumber = new Map<number, any>();
+  const addRows = (rows: any[]) => {
+    for (const ep of rows) {
+      if (ep && typeof ep.number === "number") {
+        byNumber.set(ep.number, ep);
+      }
+    }
+  };
+  addRows(firstRows);
+
+  if (firstRows.length >= EPISODES_PAGE_LIMIT && total > firstRows.length) {
+    const offsets: number[] = [];
+    for (let offset = EPISODES_PAGE_LIMIT; offset < total; offset += EPISODES_PAGE_LIMIT) {
+      offsets.push(offset);
+    }
+
+    for (let i = 0; i < offsets.length; i += EPISODES_CONCURRENCY) {
+      const batch = offsets.slice(i, i + EPISODES_CONCURRENCY);
+      const pages = await Promise.all(batch.map((offset) => fetchSlice(offset)));
+      let sawRows = false;
+      for (const page of pages) {
+        const rows = Array.isArray(page?.rows) ? page.rows : [];
+        if (rows.length > 0) {
+          sawRows = true;
+          addRows(rows);
+        }
+      }
+      if (!sawRows) break;
+    }
+  }
+
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
 }
 
 export function mapEpisodesToLinks(

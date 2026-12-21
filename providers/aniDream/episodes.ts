@@ -2,11 +2,10 @@ import { throwProviderError } from "../providerErrors";
 import { EpisodeLink, ProviderContext } from "../types";
 import {
   buildAnimeUrl,
-  callServerFn,
+  fetchAllEpisodes,
   mapEpisodesToLinks,
   parseAnimeId,
   resolveBaseUrl,
-  SERVER_FNS,
 } from "./client";
 
 export const getEpisodes = async function ({
@@ -19,15 +18,11 @@ export const getEpisodes = async function ({
   try {
     const baseUrl = await resolveBaseUrl();
     const animeId = parseAnimeId(url);
-    const episodes = await callServerFn<any[]>(
-      SERVER_FNS.EPISODES,
-      { id: animeId },
-      {
-        providerContext,
-        baseUrl,
-        referer: buildAnimeUrl(baseUrl, animeId),
-      },
-    );
+    const episodes = await fetchAllEpisodes(animeId, {
+      providerContext,
+      baseUrl,
+      referer: buildAnimeUrl(baseUrl, animeId),
+    });
 
     return mapEpisodesToLinks(episodes || [], {
       baseUrl,

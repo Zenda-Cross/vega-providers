@@ -7,6 +7,7 @@ import {
   extractMediaBackdrop,
   extractMediaPoster,
   extractMediaTitle,
+  fetchAllEpisodes,
   mapEpisodesToLinks,
   parseAnimeId,
   resolveBaseUrl,
@@ -33,11 +34,12 @@ export const getMeta = async function ({
         { id: animeId, type: "ANIME", watchOrder: false },
         { providerContext, baseUrl, referer },
       ),
-      callServerFn<any[]>(
-        SERVER_FNS.EPISODES,
-        { id: animeId },
-        { providerContext, baseUrl, referer },
-      ).catch(() => []),
+      fetchAllEpisodes(animeId, { providerContext, baseUrl, referer }).catch(
+        (err) => {
+          console.warn("[AniDream] episodes fetch failed:", err?.message || err);
+          return [];
+        },
+      ),
       callServerFn<{ logo?: string | null } | null>(
         SERVER_FNS.LOGO,
         { id: animeId, type: "ANIME", lang: "en" },
