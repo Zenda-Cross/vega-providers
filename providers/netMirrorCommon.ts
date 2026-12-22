@@ -1677,6 +1677,21 @@ export const netMirrorGetPosts = async ({
   }
 };
 
+function readTitleResponse(response: any, section: "details" | "episodes") {
+  if (!response || response.status < 200 || response.status >= 300) {
+    const reason = response?.status ? `HTTP ${response.status}` : "no response";
+    throw new Error(`NetMirror could not load ${section} (${reason}).`);
+  }
+  if (isCloudflareChallenge(response)) {
+    throw new Error(`NetMirror requires verification to load ${section}.`);
+  }
+  const body = parseJsonBody(response.data);
+  if (!body || body.success === false || body.error) {
+    throw new Error(`NetMirror returned invalid ${section}.`);
+  }
+  return parseJsonBody(body.data) ?? body;
+}
+
 export const netMirrorGetMeta = async ({
   link,
   prefix: defaultPrefix,
@@ -1729,75 +1744,54 @@ export const netMirrorGetMeta = async ({
   let type = "movie";
   const linkList: Link[] = [];
 
-  try {
-    const { response: res } = await netMirrorRequest(providerContext, {
-      method: "get",
-      baseUrl,
-      path: `/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
-      cookieStr: cookies,
-      allowCloudflarePrompt: true,
-    });
-    const data =
-      res && res.status >= 200 && res.status < 300 && !isCloudflareChallenge(res)
-        ? parseJsonBody(res.data)
-        : null;
-
-    if (data) {
-      title = data.title || title;
-      synopsis = data.desc || "";
-      if (data.year) tags.push(String(data.year));
-      if (typeof data.genre === "string") {
-        data.genre.split(",").forEach((g: string) => {
-          const trimmed = g.trim();
-          if (trimmed) tags.push(trimmed);
-        });
-      }
-      if (typeof data.match === "string" && data.match.includes("IMDb")) {
-        tags.push(data.match);
-      }
-      if (typeof data.cast === "string") {
-        cast = data.cast.split(",").map((c: string) => c.trim()).filter(Boolean);
-      }
-
-      if (Array.isArray(data.season) && data.season.length > 0) {
-        type = "series";
-        data.season.forEach((s: any) => {
-          const sNum = String(s.s || s.name || "1").replace(/[^0-9]/g, "") || "1";
-          const seasonNumber = toValidSeason(sNum);
-          linkList.push({
-            ...(seasonNumber !== undefined ? { seasonNumber } : {}),
-            title: `Season ${s.s || s.name || "1"}`,
-            episodesLink: `${s.id}|${id}|${prefix}|${encodeURIComponent(title)}|${sNum}`,
-          });
-        });
-      } else if (Array.isArray(data.episodes) && data.episodes.length > 0) {
-        type = "series";
-        linkList.push({
-          seasonNumber: 1,
-          title: "Season 1",
-          episodesLink: `${id}|${id}|${prefix}|${encodeURIComponent(title)}|1`,
-        });
-      } else {
-        type = "movie";
-        linkList.push({
-          title: title || "Movie",
-          directLinks: [
-            {
-              title: title || "Movie",
-              link: `${id}|${prefix}|${encodeURIComponent(title)}`,
-              type: "movie",
-            },
-          ],
-        });
-      }
-    }
-  } catch (err) {
-    console.error(`netMirrorGetMeta post.php error [${prefix}]:`, err);
+  const { response: res } = await netMirrorRequest(providerContext, {
+    method: "get",
+    baseUrl,
+    path: `/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
+    cookieStr: cookies,
+    allowCloudflarePrompt: true,
+  });
+  const data = readTitleResponse(res, "details");
+  if (!data.title && !data.desc && !data.season?.length && !data.episodes?.length) {
+    throw new Error("NetMirror returned empty title details.");
   }
 
+  title = data.title || title;
+  synopsis = data.desc || "";
+  if (data.year) tags.push(String(data.year));
+  if (typeof data.genre === "string") {
+    data.genre.split(",").forEach((g: string) => {
+      const trimmed = g.trim();
+      if (trimmed) tags.push(trimmed);
+    });
+  }
+  if (typeof data.match === "string" && data.match.includes("IMDb")) {
+    tags.push(data.match);
+  }
+  if (typeof data.cast === "string") {
+    cast = data.cast.split(",").map((c: string) => c.trim()).filter(Boolean);
+  }
 
-
-  if (linkList.length === 0) {
+  if (Array.isArray(data.season) && data.season.length > 0) {
+    type = "series";
+    data.season.forEach((s: any) => {
+      const sNum = String(s.s || s.name || "1").replace(/[^0-9]/g, "") || "1";
+      const seasonNumber = toValidSeason(sNum);
+      linkList.push({
+        ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+        title: `Season ${s.s || s.name || "1"}`,
+        episodesLink: `${s.id}|${id}|${prefix}|${encodeURIComponent(title)}|${sNum}`,
+      });
+    });
+  } else if (Array.isArray(data.episodes) && data.episodes.length > 0) {
+    type = "series";
+    linkList.push({
+      seasonNumber: 1,
+      title: "Season 1",
+      episodesLink: `${id}|${id}|${prefix}|${encodeURIComponent(title)}|1`,
+    });
+  } else {
+    type = "movie";
     linkList.push({
       title: title || "Movie",
       directLinks: [
@@ -1880,13 +1874,12 @@ export const netMirrorGetEpisodes = async ({
         allowCloudflarePrompt: page === 1,
       });
       effectiveBaseUrl = reqResult.baseUrl;
-      const res = reqResult.response;
-      const data =
-        res && res.status >= 200 && res.status < 300 && !isCloudflareChallenge(res)
-          ? parseJsonBody<{ episodes?: any[]; nextPageShow?: number }>(res.data)
-          : null;
+      const data = readTitleResponse(reqResult.response, "episodes");
+      if (!Array.isArray(data.episodes)) {
+        throw new Error("NetMirror returned invalid episodes.");
+      }
 
-      if (Array.isArray(data?.episodes) && data.episodes.length > 0) {
+      if (data.episodes.length > 0) {
         data.episodes.forEach((episode: any) => {
           const epNum =
             String(episode?.ep || "").replace(/[^0-9]/g, "").trim() ||
@@ -1917,16 +1910,10 @@ export const netMirrorGetEpisodes = async ({
         hasMorePages = false;
       }
     } catch (err) {
+      if (signal?.aborted || episodeList.length === 0) throw err;
       console.error(`netMirrorGetEpisodes error [${prefix}]:`, err);
       break;
     }
-  }
-
-  if (episodeList.length === 0 && sid) {
-    episodeList.push({
-      title: "Episode 1",
-      link: `${sid}|${prefix}|${encodeURIComponent(seriesTitle)}|${seasonNumber}|1`,
-    });
   }
 
   return episodeList;

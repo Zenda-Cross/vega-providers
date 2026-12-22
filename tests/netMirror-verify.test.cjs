@@ -1016,3 +1016,37 @@ test("netMirrorGetStream avoids net77.cc and includes shared jar cf_clearance + 
   assert.ok(requestedUrls.some((u) => u === "POST https://net89.cc/play.php"));
   assert.ok(!requestedUrls.some((u) => u.includes("net77.cc")));
 });
+
+test("NetMirror title and episode errors never become playable placeholders", async () => {
+  const nm = loadNetMirror();
+  let reply;
+  const providerContext = {
+    kvStore: createKvStore({
+      netmirror_base_url: {baseUrl: "https://provider.example", ts: Date.now()},
+      t_hash_t: VALID_TOKEN,
+    }),
+    axios: {get: async () => ({headers: {}, ...reply})},
+  };
+  const link = "83075035||Prahaar%20-%20The%20Nikam%20Story";
+  const details = () => nm.netMirrorGetMeta({link, prefix: "", providerContext});
+  const episodes = () => nm.netMirrorGetEpisodes({
+    seasonId: "123|83075035||Prahaar|1", prefix: "", providerContext,
+    signal: new AbortController().signal,
+  });
+  reply = {status: 502, data: "Unavailable"};
+  await assert.rejects(details(), /HTTP 502/);
+  await assert.rejects(episodes(), /HTTP 502/);
+  reply = {status: 200, data: {}};
+  await assert.rejects(details(), /empty title details/);
+  await assert.rejects(episodes(), /invalid episodes/);
+  reply = {status: 200, data: {data: {title: "Prahaar", season: [{s: 1, id: "123"}]}}};
+  const info = await details();
+  assert.equal(info.type, "series");
+  assert.equal(info.linkList[0].episodesLink, "123|83075035||Prahaar|1");
+  reply = {status: 200, data: {episodes: []}};
+  assert.equal((await episodes()).length, 0);
+  reply = {status: 200, data: {data: {episodes: [{id: "456", ep: 1}]}}};
+  assert.equal((await episodes())[0].link, "456||Prahaar|1|1");
+  reply = {status: 200, data: {title: "Film"}};
+  assert.equal((await details()).type, "movie");
+});
