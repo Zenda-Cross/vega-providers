@@ -189,7 +189,9 @@ export function decodeLink(value: string): PlaybackLink {
 }
 
 export function detailPath(link: string): string {
-  return link.replace(/^https?:\/\/[^/]+/, "").replace(/^\/moviesDetail\//, "");
+  return link
+    .replace(/^https?:\/\/[^/]+/, "")
+    .replace(/^\/(?:moviesDetail|movies)\//, "");
 }
 
 export function absoluteUrl(baseUrl: string, path: string): string {

@@ -78,6 +78,18 @@ function collectSubjectPreviews(value: unknown): Map<string, SubjectPreview> {
   return subjects;
 }
 
+const DETAIL_PREFIXES = ["/moviesDetail/", "/movies/"];
+
+function extractDetailPath(href: string): string | undefined {
+  for (const prefix of DETAIL_PREFIXES) {
+    if (href.startsWith(prefix)) {
+      const slug = href.slice(prefix.length).split(/[?#]/)[0].replace(/\/+$/, "");
+      if (slug) return slug;
+    }
+  }
+  return undefined;
+}
+
 async function fetchPosts(
   path: string,
   signal: AbortSignal,
@@ -95,12 +107,14 @@ async function fetchPosts(
   const posts: Post[] = [];
   const seen = new Set<string>();
 
-  $('a[href^="/moviesDetail/"]').each((_, element) => {
+  $('a[href^="/moviesDetail/"], a[href^="/movies/"]').each((_, element) => {
     const card = $(element);
     const href = card.attr("href") || "";
-    if (!href.startsWith("/moviesDetail/") || seen.has(href)) return;
-    const subject = subjects.get(href.replace("/moviesDetail/", ""));
+    const slug = extractDetailPath(href);
+    if (!slug || seen.has(slug)) return;
+    const subject = subjects.get(slug);
     if (path === "/upcoming" && subject?.hasResource !== true) return;
+    if (subject?.hasResource === false) return;
 
     const image = card.find("img").first();
     const title =
@@ -116,16 +130,16 @@ async function fetchPosts(
       "";
     if (!title) return;
 
-    seen.add(href);
+    seen.add(slug);
     posts.push({
       title,
-      link: href,
+      link: `/moviesDetail/${slug}`,
       image:
         posterUrl(image.attr("data-src") || subject?.coverUrl || image.attr("src")),
       ...(subject?.preview && { preview: subject.preview }),
     });
   });
-  return posts;
+  return posts.length > 0 ? posts : mapSubjects([...subjects.values()]);
 }
 
 function mapSubjects(subjects: SubjectPreview[]): Post[] {
@@ -215,7 +229,7 @@ export const getSearchPosts = async function ({
 }): Promise<Post[]> {
   if (page > 1 || !searchQuery.trim()) return [];
   return fetchPosts(
-    `/newWeb/searchResult?keyword=${encodeURIComponent(searchQuery.trim())}`,
+    `/web/searchResult?keyword=${encodeURIComponent(searchQuery.trim())}`,
     signal,
     providerContext,
   );
