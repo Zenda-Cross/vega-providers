@@ -1677,6 +1677,30 @@ export const netMirrorGetPosts = async ({
   }
 };
 
+const isInvalidSessionBody = (body: any): boolean => {
+  if (!body || typeof body !== "object") return false;
+  const errorText = typeof body.error === "string" ? body.error : "";
+  return /invalid\s+user|session\s+expired/i.test(errorText);
+};
+
+const refreshNetMirrorSessionCookie = async (
+  providerContext: ProviderContext,
+  baseUrl: string,
+  prefix: NetMirrorOtt
+): Promise<string | undefined> => {
+  if (providerContext.kvStore) {
+    try {
+      await providerContext.kvStore.delete("t_hash_t");
+      await providerContext.kvStore.delete("t_hash_t_data");
+    } catch {}
+  }
+  const freshToken = await unlockSharedSession(providerContext, baseUrl);
+  if (!freshToken || freshToken.includes("::99")) return undefined;
+  return `t_hash_t=${freshToken}; hd=on; ott=${
+    prefix === "hs" ? "dp" : prefix === "pv" ? "pv" : "nf"
+  }`;
+};
+
 function readTitleResponse(response: any, section: "details" | "episodes") {
   if (!response || response.status < 200 || response.status >= 300) {
     const reason = response?.status ? `HTTP ${response.status}` : "no response";
@@ -1686,6 +1710,11 @@ function readTitleResponse(response: any, section: "details" | "episodes") {
     throw new Error(`NetMirror requires verification to load ${section}.`);
   }
   const body = parseJsonBody(response.data);
+  if (isInvalidSessionBody(body)) {
+    throw new Error(
+      `NetMirror session is invalid or expired. Verify NetMirror or update t_hash_t in Provider Settings.`
+    );
+  }
   if (!body || body.success === false || body.error) {
     throw new Error(`NetMirror returned invalid ${section}.`);
   }
@@ -1744,13 +1773,32 @@ export const netMirrorGetMeta = async ({
   let type = "movie";
   const linkList: Link[] = [];
 
-  const { response: res } = await netMirrorRequest(providerContext, {
-    method: "get",
-    baseUrl,
-    path: `/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
-    cookieStr: cookies,
-    allowCloudflarePrompt: true,
-  });
+  let { response: res, baseUrl: effectiveBaseUrl } = await netMirrorRequest(
+    providerContext,
+    {
+      method: "get",
+      baseUrl,
+      path: `/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
+      cookieStr: cookies,
+      allowCloudflarePrompt: true,
+    }
+  );
+  if (isInvalidSessionBody(parseJsonBody(res?.data))) {
+    const freshCookies = await refreshNetMirrorSessionCookie(
+      providerContext,
+      effectiveBaseUrl,
+      prefix
+    );
+    if (freshCookies) {
+      ({ response: res } = await netMirrorRequest(providerContext, {
+        method: "get",
+        baseUrl: effectiveBaseUrl,
+        path: `/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
+        cookieStr: freshCookies,
+        allowCloudflarePrompt: false,
+      }));
+    }
+  }
   const data = readTitleResponse(res, "details");
   if (!data.title && !data.desc && !data.season?.length && !data.episodes?.length) {
     throw new Error("NetMirror returned empty title details.");
@@ -1874,7 +1922,27 @@ export const netMirrorGetEpisodes = async ({
         allowCloudflarePrompt: page === 1,
       });
       effectiveBaseUrl = reqResult.baseUrl;
-      const data = readTitleResponse(reqResult.response, "episodes");
+      let episodeResponse = reqResult.response;
+      if (page === 1 && isInvalidSessionBody(parseJsonBody(episodeResponse?.data))) {
+        const freshCookies = await refreshNetMirrorSessionCookie(
+          providerContext,
+          effectiveBaseUrl,
+          prefix
+        );
+        if (freshCookies) {
+          episodeResponse = (
+            await netMirrorRequest(providerContext, {
+              method: "get",
+              baseUrl: effectiveBaseUrl,
+              path: `/mobile/${prefixPath}episodes.php?s=${sid}&series=${seriesId}&t=${t}&page=${page}`,
+              cookieStr: freshCookies,
+              signal,
+              allowCloudflarePrompt: false,
+            })
+          ).response;
+        }
+      }
+      const data = readTitleResponse(episodeResponse, "episodes");
       if (!Array.isArray(data.episodes)) {
         throw new Error("NetMirror returned invalid episodes.");
       }

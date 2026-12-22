@@ -1050,3 +1050,77 @@ test("NetMirror title and episode errors never become playable placeholders", as
   reply = {status: 200, data: {title: "Film"}};
   assert.equal((await details()).type, "movie");
 });
+
+test("NetMirror Invalid User clears stale token, re-verifies once, and reports session expiry if still invalid", async () => {
+  const nm = loadNetMirror();
+  const kvStore = createKvStore({
+    netmirror_base_url: {baseUrl: "https://provider.example", ts: Date.now()},
+    t_hash_t: "stale-token",
+    t_hash_t_data: {token: "stale-token", ts: Date.now()},
+  });
+  let postCalls = 0;
+  let verifyCalls = 0;
+  const ctx = {
+    kvStore,
+    axios: {
+      get: async (url, config = {}) => {
+        if (url.includes("/mobile/home?app=1")) {
+          return {
+            status: 200,
+            headers: {},
+            data: buildGateHtml({scriptBody: LIVE_GATE_SCRIPT}),
+          };
+        }
+        if (url.startsWith("https://userver.")) {
+          return {status: 302, headers: {}, data: ""};
+        }
+        if (url.includes("/mobile/post.php")) {
+          postCalls += 1;
+          if (postCalls === 1) {
+            return {status: 200, headers: {}, data: {status: "n", error: "Invalid User"}};
+          }
+          assert.match(config.headers?.Cookie || "", new RegExp(`t_hash_t=${VALID_TOKEN}`));
+          return {status: 200, headers: {}, data: {title: "Recovered"}};
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      },
+      post: async (url) => {
+        if (url.includes("/mobile/verify2.php")) {
+          verifyCalls += 1;
+          return {
+            status: 200,
+            headers: {"set-cookie": [`t_hash_t=${VALID_TOKEN}; path=/`]},
+            data: {statusup: "All Done"},
+          };
+        }
+        throw new Error(`Unexpected POST ${url}`);
+      },
+    },
+  };
+
+  const info = await nm.netMirrorGetMeta({link: "123||Recovered", prefix: "", providerContext: ctx});
+  assert.equal(info.title, "Recovered");
+  assert.equal(postCalls, 2);
+  assert.equal(verifyCalls, 1);
+
+  const failCtx = {
+    kvStore: createKvStore({
+      netmirror_base_url: {baseUrl: "https://provider.example", ts: Date.now()},
+      t_hash_t: "stale-token",
+      t_hash_t_data: {token: "stale-token", ts: Date.now()},
+    }),
+    axios: {
+      get: async (url) => {
+        if (url.includes("/mobile/home?app=1")) {
+          return {status: 200, headers: {}, data: "<html>no addhash</html>"};
+        }
+        return {status: 200, headers: {}, data: {status: "n", error: "Invalid User"}};
+      },
+    },
+  };
+  await assert.rejects(
+    nm.netMirrorGetMeta({link: "123||Blocked", prefix: "", providerContext: failCtx}),
+    /NetMirror session is invalid or expired/,
+  );
+  assert.equal(failCtx.kvStore.store.get("t_hash_t"), undefined);
+});
