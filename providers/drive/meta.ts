@@ -82,6 +82,7 @@ export const getMeta = async function ({
         aHref.includes("moviesdrive") ||
         aHref.includes("moviesdrives") ||
         aHref.includes("moviedrive") ||
+        /playdrive\./i.test(aHref) ||
         aHref.includes("imdb.com") ||
         aText.toLowerCase().includes("zip") ||
         aHref.toLowerCase().includes("zip") ||

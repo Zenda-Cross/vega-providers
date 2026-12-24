@@ -26,12 +26,24 @@ function isHttpUrl(s: string): boolean {
   return /^https?:\/\//i.test(s);
 }
 
+function normalizeMovielinkUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "http:" && /(^|\.)movielinkbd\./i.test(parsed.hostname)) {
+      parsed.protocol = "https:";
+    }
+    return parsed.href;
+  } catch {
+    return rawUrl;
+  }
+}
+
 function resolveRelative(href: string, base: string): string {
   if (!href) return "";
-  if (isHttpUrl(href)) return href;
+  if (isHttpUrl(href)) return normalizeMovielinkUrl(href);
   if (href.startsWith("//")) return "https:" + href;
   try {
-    return new URL(href, base).href;
+    return normalizeMovielinkUrl(new URL(href, base).href);
   } catch {
     try {
       const origin = new URL(base).origin;
@@ -53,7 +65,7 @@ function isMediaTarget(url: string, page: string): boolean {
 }
 
 function ensureAbsolute(link: string): string {
-  if (isHttpUrl(link)) return link;
+  if (isHttpUrl(link)) return normalizeMovielinkUrl(link);
   return link;
 }
 

@@ -48,6 +48,21 @@ export async function getSearchPosts({
   });
 }
 
+function normalizeHostProtocol(rawUrl: string, baseUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl, baseUrl);
+    const base = new URL(baseUrl);
+    if (base.protocol === "https:" && parsed.protocol === "http:" && parsed.hostname === base.hostname) {
+      parsed.protocol = "https:";
+    }
+    return parsed.href;
+  } catch {
+    return rawUrl.startsWith("http")
+      ? rawUrl
+      : `${baseUrl}${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`;
+  }
+}
+
 // --- Core function ---
 async function fetchPosts({
   filter,
@@ -66,7 +81,9 @@ async function fetchPosts({
     const baseUrl =
       ((await getBaseUrl("movielinkbd").catch(() => "")) ||
       (await getBaseUrl("movielinkdb").catch(() => "")) ||
-      "https://movielinkbd.at").replace(/\/+$/, "");
+      "https://movielinkbd.tv")
+        .replace(/^http:\/\/(?=([^/]*\.)?movielinkbd\.)/i, "https://")
+        .replace(/\/+$/, "");
 
     let url: string;
 
@@ -117,14 +134,7 @@ async function fetchPosts({
       if (!rawLink) return;
 
       // Convert to full absolute URL
-      let fullLink: string;
-      try {
-        fullLink = new URL(rawLink, baseUrl).href;
-      } catch {
-        fullLink = rawLink.startsWith("http")
-          ? rawLink
-          : `${baseUrl}${rawLink.startsWith("/") ? "" : "/"}${rawLink}`;
-      }
+      const fullLink = normalizeHostProtocol(rawLink, baseUrl);
 
       if (seen.has(fullLink)) return;
 
@@ -136,10 +146,11 @@ async function fetchPosts({
         card.find("a[title]").attr("title")?.trim() ||
         "Untitled";
 
-      const image =
+      const rawImage =
         card.find("img").attr("data-src")?.trim() ||
         card.find("img").attr("src")?.trim() ||
         "";
+      const image = rawImage ? normalizeHostProtocol(rawImage, baseUrl) : "";
 
       seen.add(fullLink);
       catalog.push({ title, link: fullLink, image });

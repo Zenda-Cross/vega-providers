@@ -112,12 +112,29 @@ async function bypassThenaukriadda(
   // Check if response is already the destination or has location.replace
   const redirect1 = html1.match(/location\.replace\(["']([^"']+)["']\)/);
   if (redirect1 && !redirect1[1].includes("thenaukriadda")) {
-    return redirect1[1].replace(/\\/g, "");
+    return redirect1[1].replace(/\\\//g, "/");
   }
 
-  let cookies =
-    res1.headers?.["set-cookie"]?.map((c: string) => c.split(";")[0]).join("; ") ||
-    "lp_ck_test=1";
+  const mergeCookies = (existing: string, setCookie?: string[]) => {
+    const jar = new Map<string, string>();
+    for (const part of existing.split(";")) {
+      const trimmed = part.trim();
+      const eq = trimmed.indexOf("=");
+      if (eq > 0) jar.set(trimmed.slice(0, eq), trimmed.slice(eq + 1));
+    }
+    for (const header of Array.isArray(setCookie) ? setCookie : []) {
+      const kv = String(header).split(";")[0].trim();
+      const eq = kv.indexOf("=");
+      if (eq <= 0) continue;
+      const key = kv.slice(0, eq);
+      const val = kv.slice(eq + 1);
+      if (val === "deleted") jar.delete(key);
+      else jar.set(key, val);
+    }
+    return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+  };
+
+  let cookies = mergeCookies("lp_ck_test=1", res1.headers?.["set-cookie"]);
 
   const $1 = cheerio.load(html1);
   const form1 = $1("form");
@@ -148,9 +165,7 @@ async function bypassThenaukriadda(
     signal,
   });
 
-  if (res2.headers?.["set-cookie"]) {
-    cookies += "; " + res2.headers["set-cookie"].map((c: string) => c.split(";")[0]).join("; ");
-  }
+  cookies = mergeCookies(cookies, res2.headers?.["set-cookie"]);
 
   const html2 = typeof res2.data === "string" ? res2.data : "";
   const $2 = cheerio.load(html2);
@@ -182,27 +197,39 @@ async function bypassThenaukriadda(
     signal,
   });
 
-  if (res3.headers?.["set-cookie"]) {
-    cookies += "; " + res3.headers["set-cookie"].map((c: string) => c.split(";")[0]).join("; ");
-  }
+  cookies = mergeCookies(cookies, res3.headers?.["set-cookie"]);
 
-  // Step 4: Extract lp_go token from script
+  // Step 4: Extract lp_go token (handles raw strings and encodeURIComponent("..."))
   const html3 = typeof res3.data === "string" ? res3.data : "";
-  const scMatch = html3.match(/sc\(["']([^"']+)["'],\s*["']([^"']+)["']/);
+  const unescapeSlashes = (value: string) => value.replace(/\\\//g, "/");
+  const scMatch = html3.match(
+    /sc\(["']([^"']+)["'],\s*(encodeURIComponent\()?["']([^"']+)["']\)?/,
+  );
+  const hrefMatch = html3.match(
+    /setAttribute\(["']href["'],\s*["']([^"']*?[?&]lp_go=[^"']*)["']\)/i,
+  );
+  const origin2 = new URL(action2).origin;
 
   if (!scMatch) {
-    const directGo = html3.match(/href=["'](https?:\/\/[^"']+\?lp_go=[^"']+)["']/);
-    if (directGo) return directGo[1];
+    if (hrefMatch) return new URL(unescapeSlashes(hrefMatch[1]), origin2).href;
+    const directGo = html3.match(
+      /href=["'](https?:\/\/[^"']*?[?&]lp_go=[^"']+)["']/i,
+    );
+    if (directGo) return unescapeSlashes(directGo[1]);
     const directMatch = html3.match(/location\.replace\(["']([^"']+)["']\)/);
-    if (directMatch) return directMatch[1].replace(/\\/g, "");
+    if (directMatch) return unescapeSlashes(directMatch[1]);
     return action2;
   }
 
   const tokenName = scMatch[1];
-  const tokenVal = scMatch[2];
-  const origin2 = new URL(action2).origin;
-  const lpGoUrl = `${origin2}/?lp_go=${tokenName}`;
-  cookies += `; ${tokenName}=${tokenVal}`;
+  const rawTokenVal = unescapeSlashes(scMatch[3]);
+  const tokenVal = scMatch[2] ? encodeURIComponent(rawTokenVal) : rawTokenVal;
+  // Preserve extra query params (e.g. google_ads_rewards=...) from the generated href;
+  // requesting bare /?lp_go=<token> hits a 403 challenge.
+  const lpGoUrl = hrefMatch
+    ? new URL(unescapeSlashes(hrefMatch[1]), origin2).href
+    : `${origin2}/?lp_go=${tokenName}`;
+  cookies = mergeCookies(cookies, [`${tokenName}=${tokenVal}`]);
 
   // Step 5: GET lp_go URL to get redirect destination
   const res4 = await axios.get(lpGoUrl, {
@@ -217,7 +244,7 @@ async function bypassThenaukriadda(
   const html4 = typeof res4.data === "string" ? res4.data : "";
   const redirectMatch = html4.match(/location\.replace\(["']([^"']+)["']\)/);
   if (redirectMatch) {
-    return redirectMatch[1].replace(/\\/g, "");
+    return unescapeSlashes(redirectMatch[1]);
   }
 
   return res4.request?.res?.responseUrl || lpGoUrl;

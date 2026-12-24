@@ -34,7 +34,7 @@
   {
     "display_name": "MoviesDrive",
     "value": "drive",
-    "version": "2.31",
+    "version": "2.32",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/drive.png",
     "type": "global",
     "disabled": false,
@@ -86,7 +86,7 @@
   {
     "display_name": "MoviesMod",
     "value": "mod",
-    "version": "2.15",
+    "version": "2.16",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/mod.png",
     "type": "global",
     "disabled": false
@@ -94,7 +94,7 @@
   {
     "display_name": "UHDMovies",
     "value": "uhd",
-    "version": "2.3",
+    "version": "2.4",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/uhd.webp",
     "type": "global",
     "disabled": false
@@ -380,7 +380,7 @@
   {
     "display_name": "TopMovies",
     "value": "topmovies",
-    "version": "1.19",
+    "version": "1.20",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/topmovies.png",
     "type": "india",
     "disabled": false,
@@ -507,7 +507,7 @@
   {
     "display_name": "MovieLinkBD",
     "value": "movielinkdb",
-    "version": "1.03",
+    "version": "1.04",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/movielinkdb.png",
     "type": "india",
     "disabled": false
@@ -615,6 +615,15 @@
     "version": "1.1",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/liveTv.png",
     "type": "global",
+    "disabled": false,
+    "moduleVersionHeader": true
+  },
+  {
+    "display_name": "PirateXPlay",
+    "value": "piratexplay",
+    "version": "1.0",
+    "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/piratexplay.png",
+    "type": "anime",
     "disabled": false,
     "moduleVersionHeader": true
   }

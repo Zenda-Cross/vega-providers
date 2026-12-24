@@ -72,12 +72,24 @@ function decodeDownloadLink(
   }
 }
 
+function normalizeMovielinkUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "http:" && /(^|\.)movielinkbd\./i.test(parsed.hostname)) {
+      parsed.protocol = "https:";
+    }
+    return parsed.href;
+  } catch {
+    return rawUrl;
+  }
+}
+
 function resolveUrl(href: string, baseUrl: string): string {
   if (!href) return "";
-  if (/^https?:\/\//i.test(href)) return href;
+  if (/^https?:\/\//i.test(href)) return normalizeMovielinkUrl(href);
   if (href.startsWith("//")) return "https:" + href;
   try {
-    return new URL(href, baseUrl).href;
+    return normalizeMovielinkUrl(new URL(href, baseUrl).href);
   } catch {
     return `${baseUrl}${href.startsWith("/") ? "" : "/"}${href}`;
   }
@@ -129,7 +141,7 @@ export const getMeta = async function ({
   providerContext: ProviderContext;
 }): Promise<Info> {
   const { axios, cheerio } = providerContext;
-  const url = link;
+  const url = normalizeMovielinkUrl(link);
 
   let baseUrl = "";
   try {
@@ -186,7 +198,7 @@ export const getMeta = async function ({
       "";
     if (image.includes("no-thumbnail") || image.includes("placeholder"))
       image = "";
-    result.image = image;
+    result.image = image ? resolveUrl(image, baseUrl) : "";
 
     // --- Synopsis ------------------------------------------------------
     const storyline = $(".story-text").first().text().trim();
