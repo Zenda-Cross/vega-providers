@@ -32,3 +32,7 @@ See [DRM configuration, examples, and platform limits](docs/provider-drm.md).
 
 Providers can declare optional `capabilities`, configurable catalog `filters`/`customFilters`, enhanced `Post` metadata/IDs, and optional `getDetails()`.
 See [Provider capabilities & catalog extensions](docs/provider-capabilities.md).
+
+## Creating providers
+
+Agents can use the [Create a Vega Provider skill](.agents/skills/create-vega-provider/SKILL.md) (`$create-vega-provider`) for the workflow and bundle checks.

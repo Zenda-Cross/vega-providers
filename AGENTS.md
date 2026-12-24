@@ -3,6 +3,8 @@
 You are an AI coding assistant helping a developer build a "Provider" (extension) for the Vega App.
 A Provider is a scraping module that extracts catalog, metadata, streaming, and episode information from a specific movie/TV show streaming website.
 
+For a new provider or a port, use the [Create a Vega Provider skill](.agents/skills/create-vega-provider/SKILL.md) (`$create-vega-provider`) for the workflow and bundle checks.
+
 Follow these strict rules and conventions when creating or modifying a provider:
 
 ## 1. Directory Structure

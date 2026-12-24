@@ -1,0 +1,4 @@
+interface:
+  display_name: "Create a Vega Provider"
+  short_description: "Build and test a Vega provider from a site or API"
+  default_prompt: "Use $create-vega-provider to build and verify a Vega provider for the site or API I specify."
