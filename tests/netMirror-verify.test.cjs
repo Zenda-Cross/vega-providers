@@ -1124,3 +1124,64 @@ test("NetMirror Invalid User clears stale token, re-verifies once, and reports s
   );
   assert.equal(failCtx.kvStore.store.get("t_hash_t"), undefined);
 });
+
+test("NetMirror classifies movies with null/placeholder episodes or type=m as direct movie links", async () => {
+  const nm = loadNetMirror();
+  let reply;
+  const ctx = {
+    kvStore: createKvStore({
+      netmirror_base_url: {baseUrl: "https://provider.example", ts: Date.now()},
+      t_hash_t: VALID_TOKEN,
+    }),
+    axios: {get: async () => ({status: 200, headers: {}, data: reply})},
+  };
+  const details = (id = "9001") =>
+    nm.netMirrorGetMeta({link: `${id}||Sample%20Film`, prefix: "", providerContext: ctx});
+
+  // Classic NetMirror movie payload: episodes: [null]
+  reply = {title: "Sample Film", episodes: [null]};
+  let info = await details();
+  assert.equal(info.type, "movie");
+  assert.equal(info.linkList[0].episodesLink, undefined);
+  assert.equal(info.linkList[0].directLinks[0].type, "movie");
+  assert.equal(info.linkList[0].directLinks[0].link, "9001||Sample%20Film");
+
+  // Empty placeholder objects in episodes
+  reply = {title: "Sample Film", episodes: [{}]};
+  info = await details();
+  assert.equal(info.type, "movie");
+  assert.equal(info.linkList[0].directLinks[0].type, "movie");
+
+  // Explicit movie type overrides non-empty episodes array
+  reply = {title: "Sample Film", type: "m", episodes: [{id: "9002", ep: "E1"}]};
+  info = await details();
+  assert.equal(info.type, "movie");
+  assert.equal(info.linkList[0].directLinks[0].type, "movie");
+
+  // Single self-referencing episode without ep number is a movie placeholder
+  reply = {title: "Sample Film", episodes: [{id: "9001"}]};
+  info = await details("9001");
+  assert.equal(info.type, "movie");
+  assert.equal(info.linkList[0].directLinks[0].type, "movie");
+
+  // Real single-season series with valid episode objects stays a series
+  reply = {title: "Mini Series", episodes: [{id: "9100", ep: "E1"}]};
+  info = await details("9099");
+  assert.equal(info.type, "series");
+  assert.equal(info.linkList[0].episodesLink, "9099|9099||Mini%20Series|1");
+
+  // Null-only episodes without title/desc still rejects as empty title details
+  reply = {episodes: [null]};
+  await assert.rejects(details(), /empty title details/);
+
+  // getEpisodes skips null entries cleanly
+  reply = {episodes: [null, {id: "9101", ep: "E1", t: "Pilot"}]};
+  const eps = await nm.netMirrorGetEpisodes({
+    seasonId: "9099|9099||Mini%20Series|1",
+    prefix: "",
+    providerContext: ctx,
+    signal: new AbortController().signal,
+  });
+  assert.equal(eps.length, 1);
+  assert.equal(eps[0].link, "9101||Mini%20Series|1|1");
+});

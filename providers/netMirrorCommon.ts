@@ -1800,7 +1800,20 @@ export const netMirrorGetMeta = async ({
     }
   }
   const data = readTitleResponse(res, "details");
-  if (!data.title && !data.desc && !data.season?.length && !data.episodes?.length) {
+  const validSeasons = Array.isArray(data.season)
+    ? data.season.filter((s: any) => s && typeof s === "object" && Boolean(s.id))
+    : [];
+  const validEpisodes = Array.isArray(data.episodes)
+    ? data.episodes.filter((ep: any) => ep && typeof ep === "object" && Boolean(ep.id))
+    : [];
+  const isExplicitMovie =
+    typeof data.type === "string" && /^(m|movie)$/i.test(data.type.trim());
+  const isSelfMoviePlaceholder =
+    validEpisodes.length === 1 &&
+    String(validEpisodes[0].id) === String(id) &&
+    !validEpisodes[0].ep;
+
+  if (!data.title && !data.desc && validSeasons.length === 0 && validEpisodes.length === 0) {
     throw new Error("NetMirror returned empty title details.");
   }
 
@@ -1820,9 +1833,9 @@ export const netMirrorGetMeta = async ({
     cast = data.cast.split(",").map((c: string) => c.trim()).filter(Boolean);
   }
 
-  if (Array.isArray(data.season) && data.season.length > 0) {
+  if (validSeasons.length > 0) {
     type = "series";
-    data.season.forEach((s: any) => {
+    validSeasons.forEach((s: any) => {
       const sNum = String(s.s || s.name || "1").replace(/[^0-9]/g, "") || "1";
       const seasonNumber = toValidSeason(sNum);
       linkList.push({
@@ -1831,7 +1844,7 @@ export const netMirrorGetMeta = async ({
         episodesLink: `${s.id}|${id}|${prefix}|${encodeURIComponent(title)}|${sNum}`,
       });
     });
-  } else if (Array.isArray(data.episodes) && data.episodes.length > 0) {
+  } else if (!isExplicitMovie && !isSelfMoviePlaceholder && validEpisodes.length > 0) {
     type = "series";
     linkList.push({
       seasonNumber: 1,
@@ -1949,6 +1962,7 @@ export const netMirrorGetEpisodes = async ({
 
       if (data.episodes.length > 0) {
         data.episodes.forEach((episode: any) => {
+          if (!episode || typeof episode !== "object" || !episode.id) return;
           const epNum =
             String(episode?.ep || "").replace(/[^0-9]/g, "").trim() ||
             `${episodeList.length + 1}`;
