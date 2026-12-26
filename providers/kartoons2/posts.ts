@@ -62,7 +62,37 @@ export async function getSearchPosts({
       merged.push(p);
     }
   }
-  return merged;
+  if (merged.length > 0) return merged;
+
+  // Upstream toonix_search currently returns empty metas; fall back to filtering the live catalogs.
+  const catalogFilters = [
+    "series|toonix_trending",
+    "series|toonix_popular_shows",
+    "series|toonix_all_shows",
+    "movie|toonix_trending",
+    "movie|toonix_popular_movies",
+    "movie|toonix_all_movies",
+  ];
+  const results = await Promise.all(
+    catalogFilters.map((filter) =>
+      fetchCatalog({ filter, page: 1, signal, providerContext }),
+    ),
+  );
+  const needle = searchQuery.trim().toLowerCase();
+  const tokens = needle.split(/\s+/).filter(Boolean);
+  for (const list of results) {
+    for (const p of list) {
+      if (!p.link || seen.has(p.link)) continue;
+      const hay = p.title.toLowerCase();
+      if (hay.includes(needle) || tokens.every((t) => hay.includes(t))) {
+        seen.add(p.link);
+        merged.push(p);
+      }
+    }
+  }
+  const pageSize = 25;
+  const start = Math.max(0, page - 1) * pageSize;
+  return merged.slice(start, start + pageSize);
 }
 
 // ─── Internals ───────────────────────────────────────────────────────

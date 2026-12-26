@@ -12,7 +12,7 @@ export const getEpisodes = async function ({
   const { axios, cheerio } = providerContext;
   try {
     const res = await axios.get(url);
-    const baseUrl = await getBaseUrl("moviezwap");
+    const baseUrl = (await getBaseUrl("moviezwap")).replace(/\/+$/, "");
     const html = res.data;
     const $ = cheerio.load(html);
 
@@ -31,7 +31,7 @@ export const getEpisodes = async function ({
           // Only add links with quality in text
           episodeLinks.push({
             title: text,
-            link: baseUrl + downloadPage,
+            link: new URL(downloadPage, `${baseUrl}/`).href,
           });
         }
       },

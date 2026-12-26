@@ -221,6 +221,12 @@ async function getKitsuInfo(
       seasons.set(season, episodes);
     }
 
+    const totalEpisodes = [...seasons.values()].reduce(
+      (sum, eps) => sum + eps.length,
+      0,
+    );
+    const shouldEnrichBulkSkip = (skipTimings ?? true) && totalEpisodes <= 60;
+
     for (const season of [...seasons.keys()].sort((a, b) => a - b)) {
       let directLinks = seasons.get(season) || [];
       if (directLinks.length === 0) continue;
@@ -236,7 +242,7 @@ async function getKitsuInfo(
         ? JSON.parse(firstWithImdb.link).imdbId
         : meta.imdb_id;
 
-      if (skipTimings ?? true) {
+      if (shouldEnrichBulkSkip) {
         directLinks = await enrichAnimeEpisodesWithSkipTimings(
           directLinks,
           {

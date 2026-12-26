@@ -46,10 +46,69 @@ export const getSearchPosts = async function ({
   signal: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
-  const baseUrl = await getBaseUrl("Topmovies");
-  const url = `${baseUrl}/search/${searchQuery}/page/${page}/`;
+  const baseUrl = (await getBaseUrl("Topmovies")).replace(/\/+$/, "");
+  const query = searchQuery.trim();
+  if (!query) return [];
+
+  if (page <= 1) {
+    try {
+      return await searchViaAjax(baseUrl, query, signal, providerContext);
+    } catch {
+      // Fallback to standard search path below
+    }
+  }
+
+  const url = `${baseUrl}/search/${encodeURIComponent(query)}/page/${page}/`;
   return posts(baseUrl, url, signal, providerContext, "search posts");
 };
+
+function normalizePostLink(baseUrl: string, link: string): string {
+  const postUrl = new URL(link, `${baseUrl}/`);
+  return `${postUrl.pathname}${postUrl.search}${postUrl.hash}`;
+}
+
+async function searchViaAjax(
+  baseUrl: string,
+  searchQuery: string,
+  signal: AbortSignal,
+  providerContext: ProviderContext,
+): Promise<Post[]> {
+  const { axios, cheerio, commonHeaders } = providerContext;
+  const ajaxUrl = `${baseUrl}/wp-admin/admin-ajax.php`;
+  const body = `action=mts_search&q=${encodeURIComponent(searchQuery)}`;
+  const res = await axios.post(ajaxUrl, body, {
+    signal,
+    headers: {
+      ...commonHeaders,
+      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+      Referer: `${baseUrl}/`,
+      "X-Requested-With": "XMLHttpRequest",
+    },
+  });
+  const $ = cheerio.load(res.data);
+  const catalog: Post[] = [];
+  $("ul.ajax-search-results li").each((_, element) => {
+    const anchor = $(element).find("a").first();
+    const img = $(element).find("img").first();
+    const link = anchor.attr("href") || "";
+    const rawTitle =
+      img.attr("title") ||
+      img.attr("alt") ||
+      anchor.attr("title") ||
+      anchor.text() ||
+      "";
+    const title = rawTitle.replace(/\s+/g, " ").replace(/^Download\s+/i, "").trim();
+    const image = img.attr("data-src") || img.attr("src") || "";
+    if (title && link) {
+      catalog.push({
+        title,
+        link: normalizePostLink(baseUrl, link),
+        image,
+      });
+    }
+  });
+  return catalog;
+}
 
 async function posts(
   baseUrl: string,

@@ -293,48 +293,73 @@ export async function enrichAnimeEpisodesWithSkipTimings<T extends EpisodeLink>(
     malId = await resolveMalIdFromTitle(title, providerContext);
   }
 
-  const promises = episodes.map(async (ep) => {
-    let epNum: number | undefined;
-    let animeEpNum: number | undefined;
-    let epSeason = season;
-    let epMalId = malId;
-    try {
-      const parsed = JSON.parse(ep.link);
-      epNum = Number(parsed.episode);
-      animeEpNum = Number(parsed.animeEpisode || parsed.kitsuId?.match(/^kitsu:\d+:(\d+)$/)?.[1] || parsed.episode);
-      epSeason = Number(parsed.season) || season;
-      epMalId = parsed.malId || malId;
-    } catch {
-      epNum = season ? getEpisodeNumber(ep.title, season) : undefined;
-    }
+  const MAX_BULK_SKIP_EPISODES = 60;
+  const CONCURRENCY = 8;
+  if (episodes.length > MAX_BULK_SKIP_EPISODES) {
+    // Long-running series (e.g. One Piece) resolve skip timings per episode in getStream.
+    return episodes;
+  }
 
-    if (!epNum || epNum < 1) {
-      return ep;
-    }
+  const results: T[] = new Array(episodes.length);
+  for (let i = 0; i < episodes.length; i += CONCURRENCY) {
+    const batch = episodes.slice(i, i + CONCURRENCY);
+    const resolved = await Promise.all(
+      batch.map(async (ep) => {
+        let epNum: number | undefined;
+        let animeEpNum: number | undefined;
+        let epSeason = season;
+        let epMalId = malId;
+        try {
+          const parsed = JSON.parse(ep.link);
+          epNum = Number(parsed.episode);
+          animeEpNum = Number(
+            parsed.animeEpisode ||
+              parsed.kitsuId?.match(/^kitsu:\d+:(\d+)$/)?.[1] ||
+              parsed.episode,
+          );
+          epSeason = Number(parsed.season) || season;
+          epMalId = parsed.malId || malId;
+        } catch {
+          epNum = season ? getEpisodeNumber(ep.title, season) : undefined;
+        }
 
-    let skipTimings: SkipInterval[] = [];
-    if (epMalId) {
-      skipTimings = await fetchAniSkipTimings(epMalId, animeEpNum || epNum, providerContext, signal);
-    }
+        if (!epNum || epNum < 1) {
+          return ep;
+        }
 
-    if ((!skipTimings || skipTimings.length === 0) && imdbId && epSeason) {
-      skipTimings = await fetchTheIntroDbSkipTimings({
-        imdbId,
-        season: epSeason,
-        episode: epNum,
-        providerContext,
-        signal,
-      });
-    }
+        let skipTimings: SkipInterval[] = [];
+        if (epMalId) {
+          skipTimings = await fetchAniSkipTimings(
+            epMalId,
+            animeEpNum || epNum,
+            providerContext,
+            signal,
+          );
+        }
 
-    if (skipTimings && skipTimings.length > 0) {
-      return {
-        ...ep,
-        skip: skipTimings,
-      };
-    }
-    return ep;
-  });
+        if ((!skipTimings || skipTimings.length === 0) && imdbId && epSeason) {
+          skipTimings = await fetchTheIntroDbSkipTimings({
+            imdbId,
+            season: epSeason,
+            episode: epNum,
+            providerContext,
+            signal,
+          });
+        }
 
-  return Promise.all(promises);
+        if (skipTimings && skipTimings.length > 0) {
+          return {
+            ...ep,
+            skip: skipTimings,
+          };
+        }
+        return ep;
+      }),
+    );
+    for (let j = 0; j < resolved.length; j += 1) {
+      results[i + j] = resolved[j];
+    }
+  }
+
+  return results;
 }

@@ -139,8 +139,15 @@ async function posts({
           .replace(/&#8217;/g, "'")
           .replace(/^Download\s+/i, "")
           .trim();
-        const slug = item.slug || "";
-        const link = slug.startsWith("/") ? slug : `/${slug}`;
+        const slug = String(item.slug || "").replace(/^\/+/, "");
+        if (
+          !slug ||
+          /^(?:katdrama|pikahd)\/?$/i.test(slug) ||
+          /^New\s+(?:Show|Anime)\s+Updated\s+on\s+/i.test(rawTitle)
+        ) {
+          continue;
+        }
+        const link = `/${slug}`;
         const image = item.thumbnail_image || "";
         if (rawTitle && link) {
           catalog.push({
