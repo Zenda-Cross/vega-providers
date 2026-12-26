@@ -97,6 +97,25 @@ function sleep(ms) {
 }
 
 /**
+ * Build a clean search query from a scraped post title (stripping release tags/years).
+ */
+function deriveSearchQuery(title) {
+  const cleaned = String(title || "")
+    .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, " ")
+    .replace(/\|.*$/, " ")
+    .replace(
+      /\b(480p|720p|1080p|2160p|4k|uhd|web[-.\s]?dl|webrip|bluray|hdrip|hdtc|hdts|dvdrip|x264|x265|hevc|avc|aac|ddp?\s?\d(?:\.\d)?|esubs?|msubs?|dual\s+audio|multi\s+audio|season\s*\d+|s\d{1,2}(?:e\d{1,2})?|ep?\s*\d+|hindi|english|tamil|telugu|malayalam|kannada|punjabi|bengali|marathi|gujarati)\b.*/i,
+      " ",
+    )
+    .replace(/[:–—-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "avengers";
+  return cleaned.split(" ").slice(0, 3).join(" ");
+}
+
+/**
  * Provider testing utility - Full integration test
  */
 class ProviderTester {
@@ -106,6 +125,7 @@ class ProviderTester {
     this.useFirst = options.useFirst || false;
     this.postIndex = options.postIndex;
     this.isDownload = options.isDownload || false;
+    this.searchQuery = options.searchQuery;
     this.results = {};
   }
 
@@ -192,6 +212,7 @@ class ProviderTester {
       provider: resolvedName,
       catalog: { success: false, data: null, error: null },
       posts: { success: false, data: null, error: null },
+      search: { success: false, data: null, error: null, skipped: false },
       meta: { success: false, data: null, error: null },
       episodes: { success: false, data: null, error: null, skipped: false },
       stream: { success: false, data: null, error: null, skipped: false },
@@ -202,7 +223,7 @@ class ProviderTester {
       // -------------------------------------------------------------
       // Step 1: catalog.ts
       // -------------------------------------------------------------
-      console.log("\n📂 [1/4] catalog.ts: catalog & genres");
+      console.log("\n📂 [1/5] catalog.ts: catalog & genres");
       console.log("-".repeat(60));
 
       const catalogModule = this.loadModule(resolvedName, "catalog");
@@ -243,7 +264,7 @@ class ProviderTester {
       // -------------------------------------------------------------
       // Step 2: posts.ts (getPosts)
       // -------------------------------------------------------------
-      console.log("\n📝 [2/4] posts.ts: getPosts");
+      console.log("\n📝 [2/5] posts.ts: getPosts");
       console.log("-".repeat(60));
 
       const caps = this.loadManifest().find((p) => p.value === resolvedName)?.capabilities;
@@ -289,14 +310,7 @@ class ProviderTester {
 
       result.posts.success = true;
       result.posts.data = { count: posts.length };
-      if (catalogOnly) {
-        for (const stage of ["meta", "episodes", "stream"]) result[stage].skipped = true;
-        result.summary = { passed: 2, failed: 0, skipped: 3 };
-        return result;
-      }
 
-      // -------------------------------------------------------------
-      // Step 3: meta.ts (getMeta)
       let targetPost;
       if (
         typeof this.postIndex === "number" &&
@@ -311,9 +325,83 @@ class ProviderTester {
         targetPost = posts[randomIndex];
       }
 
+      // -------------------------------------------------------------
+      // Step 3: posts.ts (getSearchPosts)
+      // -------------------------------------------------------------
+      const supportsSearch = !Array.isArray(caps) || caps.includes("search");
+      if (supportsSearch && postsModule.getSearchPosts) {
+        console.log("\n🔎 [3/5] posts.ts: getSearchPosts");
+        console.log("-".repeat(60));
+        const queryToUse =
+          this.searchQuery || deriveSearchQuery(targetPost?.title || posts[0]?.title);
+        const searchParams = {
+          searchQuery: queryToUse,
+          page: 1,
+          providerValue: resolvedName,
+        };
+        console.log("Parameters:");
+        console.log(JSON.stringify(searchParams, null, 2));
+
+        try {
+          await sleep(300);
+          const searchPosts = await postsModule.getSearchPosts({
+            ...searchParams,
+            signal: this.signal,
+            providerContext,
+          });
+          console.log(
+            `\nResult (getSearchPosts - ${Array.isArray(searchPosts) ? searchPosts.length : 0} items):`,
+          );
+          console.log(JSON.stringify(searchPosts, null, 2));
+
+          if (!Array.isArray(searchPosts) || searchPosts.length === 0) {
+            throw new Error(
+              `getSearchPosts returned empty or invalid result for "${queryToUse}"`,
+            );
+          }
+
+          const searchVal = validateSchema(
+            z.array(PostSchema),
+            searchPosts,
+            "getSearchPosts",
+          );
+          if (!searchVal.valid) {
+            console.log(`\n⚠️  Schema Warning (getSearchPosts): ${searchVal.error}`);
+          } else {
+            console.log(
+              `\n✅ getSearchPosts: ${searchPosts.length} post(s) returned for "${queryToUse}"`,
+            );
+          }
+
+          result.search.success = true;
+          result.search.data = { count: searchPosts.length, query: queryToUse };
+        } catch (searchError) {
+          console.log(`\n❌ Search Error: ${searchError.message}`);
+          result.search.error = searchError.message;
+        }
+      } else if (supportsSearch && Array.isArray(caps)) {
+        result.search.error =
+          "search capability declared, but getSearchPosts function not found";
+      } else {
+        result.search.skipped = true;
+      }
+
+      if (catalogOnly) {
+        for (const stage of ["meta", "episodes", "stream"]) result[stage].skipped = true;
+        result.summary.passed =
+          Number(result.catalog.success) +
+          Number(result.posts.success) +
+          Number(result.search.success);
+        result.summary.failed = Number(Boolean(result.search.error));
+        result.summary.skipped = 3 + Number(result.search.skipped);
+        return result;
+      }
+
+      // -------------------------------------------------------------
+      // Step 4: meta.ts (getMeta)
       const postIdx = posts.indexOf(targetPost);
       console.log(
-        `\n📋 [3/4] meta.ts: getMeta (post [${postIdx + 1}/${posts.length}]: "${targetPost.title}")`,
+        `\n📋 [4/5] meta.ts: getMeta (post [${postIdx + 1}/${posts.length}]: "${targetPost.title}")`,
       );
       console.log("-".repeat(60));
 
@@ -396,7 +484,7 @@ class ProviderTester {
       // Step 4: episodes.ts (getEpisodes - if episodesLink present)
       // -------------------------------------------------------------
       if (episodeLinkTarget) {
-        console.log("\n📺 [4/5] episodes.ts: getEpisodes");
+        console.log("\n📺 [5/6] episodes.ts: getEpisodes");
         console.log("-".repeat(60));
 
         const episodesModule = this.loadModule(resolvedName, "episodes");
@@ -457,7 +545,7 @@ class ProviderTester {
       // -------------------------------------------------------------
       // Step 5: stream.ts (getStream)
       // -------------------------------------------------------------
-      const streamStepNum = episodeLinkTarget ? "5/5" : "4/4";
+      const streamStepNum = episodeLinkTarget ? "6/6" : "5/5";
       console.log(`\n🎬 [${streamStepNum}] stream.ts: getStream`);
       console.log("-".repeat(60));
 
@@ -527,7 +615,7 @@ class ProviderTester {
     }
 
     // Summary calculation
-    const steps = ["catalog", "posts", "meta", "episodes", "stream"];
+    const steps = ["catalog", "posts", "search", "meta", "episodes", "stream"];
     for (const step of steps) {
       if (result[step].success) {
         result.summary.passed++;
@@ -544,35 +632,44 @@ class ProviderTester {
     console.log(`📊 Provider Summary: ${resolvedName}`);
     console.log("─".repeat(60));
     console.log(
-      `   catalog:     ${
+      `   catalog:        ${
         result.catalog.success
           ? `✅ (${result.catalog.data.count} items)`
           : `❌ ${result.catalog.error}`
       }`,
     );
     console.log(
-      `   getPosts:    ${
+      `   getPosts:       ${
         result.posts.success
           ? `✅ (${result.posts.data.count} posts)`
           : `❌ ${result.posts.error}`
       }`,
     );
+    if (result.search.success) {
+      console.log(
+        `   getSearchPosts: ✅ (${result.search.data.count} posts for "${result.search.data.query}")`,
+      );
+    } else if (result.search.skipped) {
+      console.log(`   getSearchPosts: ⚪ (not supported)`);
+    } else if (result.search.error) {
+      console.log(`   getSearchPosts: ❌ ${result.search.error}`);
+    }
     console.log(
-      `   getMeta:     ${
+      `   getMeta:        ${
         result.meta.success
           ? `✅ (type: ${result.meta.data.type}, ${result.meta.data.linkListCount} linkList entries)`
           : `❌ ${result.meta.error}`
       }`,
     );
     if (result.episodes.success) {
-      console.log(`   getEpisodes: ✅ (${result.episodes.data.count} episodes)`);
+      console.log(`   getEpisodes:    ✅ (${result.episodes.data.count} episodes)`);
     } else if (result.episodes.skipped) {
-      console.log(`   getEpisodes: ⚪ (not applicable - direct links used)`);
+      console.log(`   getEpisodes:    ⚪ (not applicable - direct links used)`);
     } else if (result.episodes.error) {
-      console.log(`   getEpisodes: ❌ ${result.episodes.error}`);
+      console.log(`   getEpisodes:    ❌ ${result.episodes.error}`);
     }
     console.log(
-      `   getStream:   ${
+      `   getStream:      ${
         result.stream.success
           ? `✅ (${result.stream.data.count} stream(s))`
           : `❌ ${result.stream.error}`
@@ -646,7 +743,7 @@ class ProviderTester {
           console.log(`\n   ❌ ${name}: ${result.error}`);
         } else if (result.summary?.failed > 0) {
           console.log(`\n   ❌ ${name}`);
-          const steps = ["catalog", "posts", "meta", "episodes", "stream"];
+          const steps = ["catalog", "posts", "search", "meta", "episodes", "stream"];
           for (const step of steps) {
             if (result[step]?.error && !result[step]?.skipped) {
               console.log(`      • ${step}: ${result[step].error}`);
@@ -683,8 +780,15 @@ async function main() {
   const postIndex = postIndexArg
     ? parseInt(postIndexArg.split("=")[1], 10)
     : undefined;
+  const searchArg = args.find((a) => a.startsWith("--search="));
+  const searchQuery = searchArg ? searchArg.slice("--search=".length) : undefined;
 
-  const tester = new ProviderTester({ useFirst, postIndex, isDownload });
+  const tester = new ProviderTester({
+    useFirst,
+    postIndex,
+    isDownload,
+    searchQuery,
+  });
 
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`
@@ -701,6 +805,7 @@ Options:
   --first           Always test the first post/link (deterministic)
   --download, -d    Test stream in download mode (isDownload = true)
   --index=N         Test a specific 0-based post index from results
+  --search=QUERY    Override the search query used for getSearchPosts
   --help, -h        Show this help message
 
 Default behavior:
@@ -712,6 +817,7 @@ Examples:
   npm test -- youtube --download            # Test youtube in download mode (triggers Cobalt MP4)
   npm test -- hdhub4u --first               # Always test first post (e.g. pinned/latest)
   npm test -- hdhub4u --index=2             # Test 3rd post
+  npm test -- animesalt --search=frieren    # Test animesalt with a custom search query
   npm test -- kickAssAnime                  # Test kickAssAnime
     `);
     return;
