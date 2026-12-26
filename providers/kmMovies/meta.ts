@@ -8,6 +8,7 @@ import {
   getCinemetaMeta,
   getCinemetaSeason,
 } from "../getCinemetaMeta";
+import { annotateLinkList, extractConfidentSeason } from "../tracking";
 
 const kmmHeaders = {
   "User-Agent":
@@ -167,7 +168,7 @@ export const getMeta = async function ({
   try {
     const { axios, cheerio, openWebView, commonHeaders } = providerContext;
     const reqHeaders = { ...kmmHeaders, ...(commonHeaders || {}) };
-    const baseUrl = await getBaseUrl("kmmovies");
+    const baseUrl = (await getBaseUrl("kmmovies")).replace(/\/+$/, "");
     const pageUrl = resolvePostUrl(link, baseUrl);
     const res = await getWithWAF(pageUrl, axios, openWebView, reqHeaders);
     const html = String(res.data || "");
@@ -245,7 +246,10 @@ export const getMeta = async function ({
       tags,
       cast,
       rating,
-      linkList: formatSeasonLinks(linkList),
+      linkList: annotateLinkList(formatSeasonLinks(linkList), {
+        isMovie: type !== "series",
+        fallbackSeason: extractConfidentSeason(title),
+      }),
       webUrl: pageUrl,
     };
     if (!imdbId) return websiteInfo;
@@ -257,10 +261,13 @@ export const getMeta = async function ({
           websiteInfo.linkList = websiteInfo.linkList.map((item) => {
             if (!item.episodesLink) return item;
             const season =
-              getCinemetaSeason(item.title) || getCinemetaSeason(title);
+              item.seasonNumber ??
+              getCinemetaSeason(item.title) ??
+              getCinemetaSeason(title);
             if (!season) return item;
             return {
               ...item,
+              seasonNumber: season,
               episodesLink: addCinemetaContext(item.episodesLink, imdbId, season),
             };
           });

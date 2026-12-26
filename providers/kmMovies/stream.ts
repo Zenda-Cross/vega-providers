@@ -1,6 +1,8 @@
 import { ProviderContext, Stream } from "../types";
+import { buzzheavierExtractor } from "../extractors/buzzheavier";
 import { gofileExtractor } from "../extractors/gofile";
 import { hubcloudExtractor } from "../extractors/hubcloud";
+import { transferitExtractor } from "../extractors/transferit";
 import { throwProviderError } from "../providerErrors";
 
 const headers = {
@@ -30,23 +32,36 @@ const browserHeaders = {
   "Upgrade-Insecure-Requests": "1",
 };
 
-type ServerName = "ZIP-ZAP" | "BUZZHEAVIER" | "SKYDROP" | "GOFILE" | "HUBCLOUD";
+type ServerName =
+  | "ZIP-ZAP"
+  | "BUZZHEAVIER"
+  | "SKYDROP"
+  | "GOFILE"
+  | "TRANSFERIT"
+  | "HUBCLOUD";
 
 const SERVER_PATTERNS: Record<
   ServerName,
   (name: string, href: string) => boolean
 > = {
   "ZIP-ZAP": (name, href) =>
-    name.includes("ZIP-ZAP") || href.includes("kmphotos.cv/download"),
+    name.includes("ZIP-ZAP") ||
+    name.includes("ZIPZAP") ||
+    href.includes("kmphotos.cv/download"),
   BUZZHEAVIER: (name, href) =>
     name.includes("BUZZHEAVIER") ||
     name.includes("BUZZHIEVER") ||
-    href.includes("bzzhr.co"),
+    href.includes("bzzhr.co") ||
+    href.includes("buzzheavier."),
   SKYDROP: (name, href) =>
-    name.includes("SKYDROP") || href.includes("skydrop.sbs/"),
+    name.includes("SKYDROP") || href.includes("skydrop."),
   GOFILE: (name, href) =>
     href.includes("gofile.io/") ||
     (name.includes("GOFILE") && !href.includes(".php")),
+  TRANSFERIT: (name, href) =>
+    name.includes("TRANSFERIT") ||
+    name.includes("TRANSFER.IT") ||
+    href.includes("transfer.it/"),
   HUBCLOUD: (name, href) =>
     name.includes("HUBCLOUD") || href.includes("hubcloud."),
 };
@@ -95,6 +110,16 @@ async function getMagicLinksPage(
   return { data: await response.text() };
 }
 
+function isCloudflareHtml(html: unknown): boolean {
+  if (typeof html !== "string") return false;
+  return (
+    html.includes("<title>Just a moment...</title>") ||
+    html.includes("challenges.cloudflare.com") ||
+    html.includes("cf-chl-widget") ||
+    html.includes("Attention Required! | Cloudflare")
+  );
+}
+
 async function getWithWAF(
   url: string,
   axios: any,
@@ -113,17 +138,28 @@ async function getWithWAF(
   } catch (error: any) {
     if (error.response?.status === 403 && openWebView) {
       console.log(`WAF detected (403) for ${url}, using solver...`);
-      const wafResult = await openWebView(baseUrl, {
+      const wafResult = await openWebView(url, {
         title: "Solve the captcha below and click done",
         description: "Required to bypass anti-bot protection.",
         headers: { ...headers, Referer: baseUrl },
         waitForCookie: "cf_clearance",
+        force: true,
       });
-      return await axios.get(url, {
+      if (
+        wafResult?.data &&
+        !isCloudflareHtml(wafResult.data) &&
+        String(wafResult.data).trim().length > 50
+      ) {
+        return { data: wafResult.data };
+      }
+      const targetUrl = wafResult?.url || url;
+      const targetBaseUrl = targetUrl.split("/").slice(0, 3).join("/");
+      return await axios.get(targetUrl, {
         headers: {
           ...headers,
-          Referer: baseUrl,
-          Cookie: wafResult.cookies || wafResult.cookie,
+          Referer: targetBaseUrl,
+          ...(wafResult?.userAgent ? { "User-Agent": wafResult.userAgent } : {}),
+          Cookie: wafResult?.cookies || wafResult?.cookie,
         },
         responseType: "text",
       });
@@ -206,7 +242,12 @@ async function resolveBuzzheavier(
   axios: any,
   cheerio: any,
   commonHeaders: Record<string, string>,
+  providerContext: ProviderContext,
 ): Promise<Stream | null> {
+  const shared = await buzzheavierExtractor(link, axios, providerContext);
+  if (shared) {
+    return { ...shared, server: "BUZZHEAVIER" };
+  }
   try {
     const origin = new URL(link).origin;
     const requestHeaders = {
@@ -254,6 +295,34 @@ async function resolveBuzzheavier(
   }
 }
 
+async function resolveTransferit(
+  link: string,
+  axios: any,
+  commonHeaders: Record<string, string>,
+): Promise<Stream | null> {
+  try {
+    const match = link.match(/\/t\/([a-zA-Z0-9_-]+)/);
+    const transferId = match?.[1];
+    if (!transferId) return null;
+
+    const ddl = await transferitExtractor(
+      transferId,
+      axios,
+      commonHeaders?.["User-Agent"] || headers["User-Agent"],
+    );
+    if (!ddl) return null;
+
+    return {
+      server: "Transfer.it",
+      link: ddl,
+      type: "mkv",
+    };
+  } catch (err: any) {
+    console.log("resolveTransferit error:", err?.message || err);
+    return null;
+  }
+}
+
 async function resolveSkyDrop(
   link: string,
   axios: any,
@@ -262,7 +331,9 @@ async function resolveSkyDrop(
   try {
     const skyDropUrl = new URL(link);
     const origin = skyDropUrl.origin;
-    const id = skyDropUrl.searchParams.get("id");
+    const id =
+      skyDropUrl.searchParams.get("id") ||
+      skyDropUrl.pathname.split("/").filter(Boolean).pop();
     if (!id) return null;
 
     const reqHeaders: Record<string, string> = {
@@ -510,9 +581,16 @@ export async function getStream({
     > = {
       "ZIP-ZAP": (l) => resolveZipZap(l, axios, cheerio, commonHeaders || {}),
       BUZZHEAVIER: (l) =>
-        resolveBuzzheavier(l, axios, cheerio, commonHeaders || {}),
+        resolveBuzzheavier(
+          l,
+          axios,
+          cheerio,
+          commonHeaders || {},
+          providerContext,
+        ),
       SKYDROP: (l) => resolveSkyDrop(l, axios, providerContext),
       GOFILE: (l) => resolveGofile(l, axios, providerContext),
+      TRANSFERIT: (l) => resolveTransferit(l, axios, commonHeaders || {}),
       HUBCLOUD: (l) =>
         resolveHubcloud(
           l,
@@ -547,8 +625,8 @@ export async function getStream({
     const resolverFailures: string[] = [];
 
     const serverOrder: ServerName[] = isDownload
-      ? ["SKYDROP", "ZIP-ZAP", "BUZZHEAVIER", "GOFILE", "HUBCLOUD"]
-      : ["ZIP-ZAP", "BUZZHEAVIER", "GOFILE", "HUBCLOUD", "SKYDROP"];
+      ? ["SKYDROP", "ZIP-ZAP", "BUZZHEAVIER", "GOFILE", "TRANSFERIT", "HUBCLOUD"]
+      : ["ZIP-ZAP", "BUZZHEAVIER", "GOFILE", "TRANSFERIT", "HUBCLOUD", "SKYDROP"];
 
     for (const server of serverOrder) {
       for (const { link: dlLink } of downloadLinks.filter(
