@@ -172,7 +172,7 @@
     "version": "1.19",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/eonMovies.png",
     "type": "global",
-    "disabled": false,
+    "disabled": true,
     "hasSettings": true
   },
   {
