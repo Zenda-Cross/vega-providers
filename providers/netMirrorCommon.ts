@@ -1475,6 +1475,144 @@ export const getCachedHomeTrays = async (
   return requestPromise;
 };
 
+const CATALOG_STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "for",
+  "in",
+  "of",
+  "on",
+  "the",
+  "to",
+  "with",
+]);
+
+const CATALOG_SLOT_BY_PREFIX: Record<NetMirrorOtt, Record<string, number>> = {
+  "": {
+    "only on netflix": 0,
+    "new on netflix": 1,
+    "blockbuster movies": 2,
+    "us tv shows dubbed in hindi": 3,
+  },
+  pv: {
+    "featured originals: movies": 0,
+    "featured originals: series": 1,
+    "drama tv": 2,
+    "comedy series": 3,
+  },
+  hs: {
+    "hotstar specials": 0,
+    "walt disney animation studios": 1,
+    "princesses & fairy tales": 2,
+    "live action movies": 3,
+  },
+};
+
+const tokenizeTrayLabel = (value: string): string[] =>
+  value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 2 && !CATALOG_STOP_WORDS.has(token));
+
+const getFallbackTrayIndex = (
+  cleanFilter: string,
+  prefix: NetMirrorOtt,
+  trayCount: number
+): number => {
+  if (trayCount <= 1) return 0;
+  const knownSlot = CATALOG_SLOT_BY_PREFIX[prefix]?.[cleanFilter];
+  if (typeof knownSlot === "number") {
+    return knownSlot % trayCount;
+  }
+  let hash = 0;
+  for (let i = 0; i < cleanFilter.length; i++) {
+    hash = (hash * 31 + cleanFilter.charCodeAt(i)) >>> 0;
+  }
+  return hash % trayCount;
+};
+
+const findDirectTrayMatch = (
+  trays: HomeTray[],
+  cleanFilter: string,
+  aliasMap: Record<string, string>
+): HomeTray | undefined => {
+  if (!cleanFilter) return undefined;
+
+  const exact = trays.find((tr) => tr.title.toLowerCase() === cleanFilter);
+  if (exact) return exact;
+
+  const alias = aliasMap[cleanFilter];
+  if (alias) {
+    const aliasMatch = trays.find((tr) => tr.title.toLowerCase() === alias);
+    if (aliasMatch) return aliasMatch;
+  }
+
+  const substring = trays.find((tr) => {
+    const trTitle = tr.title.toLowerCase().trim();
+    return (
+      trTitle.length >= 4 &&
+      cleanFilter.length >= 4 &&
+      (trTitle.includes(cleanFilter) || cleanFilter.includes(trTitle))
+    );
+  });
+  if (substring) return substring;
+
+  const filterTokens = new Set(tokenizeTrayLabel(cleanFilter));
+  if (filterTokens.size > 0) {
+    let bestTray: HomeTray | undefined;
+    let bestScore = 0;
+    for (const tr of trays) {
+      let score = 0;
+      for (const token of tokenizeTrayLabel(tr.title)) {
+        if (filterTokens.has(token)) score++;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestTray = tr;
+      }
+    }
+    if (bestTray) return bestTray;
+  }
+
+  return undefined;
+};
+
+const selectTrayForFilter = (
+  trays: HomeTray[],
+  cleanFilter: string,
+  prefix: NetMirrorOtt,
+  aliasMap: Record<string, string>
+): HomeTray | undefined => {
+  if (trays.length === 0) return undefined;
+
+  const directMatch = findDirectTrayMatch(trays, cleanFilter, aliasMap);
+  if (directMatch) return directMatch;
+
+  const claimed = new Set<HomeTray>();
+  const unmatchedSiblings: string[] = [];
+  const knownFilters = Object.keys(CATALOG_SLOT_BY_PREFIX[prefix] || {});
+  for (const sibling of knownFilters) {
+    const match = findDirectTrayMatch(trays, sibling, aliasMap);
+    if (match) {
+      claimed.add(match);
+    } else {
+      unmatchedSiblings.push(sibling);
+    }
+  }
+
+  const unmatchedPos = unmatchedSiblings.indexOf(cleanFilter);
+  const unclaimed = trays.filter((tr) => !claimed.has(tr));
+  if (unmatchedPos >= 0 && unclaimed.length > 0) {
+    return unclaimed[unmatchedPos % unclaimed.length];
+  }
+
+  const startIndex = getFallbackTrayIndex(cleanFilter, prefix, trays.length);
+  return unclaimed.length > 0
+    ? unclaimed[startIndex % unclaimed.length]
+    : trays[startIndex];
+};
+
 export const netMirrorGetPosts = async ({
   filter,
   page,
@@ -1542,28 +1680,7 @@ export const netMirrorGetPosts = async ({
       "latest movies": "latest movies",
     };
 
-    let matchedTray = trays.find(
-      (tr) => tr.title.toLowerCase() === cleanFilter
-    );
-
-    if (!matchedTray && aliasMap[cleanFilter]) {
-      const alias = aliasMap[cleanFilter];
-      matchedTray = trays.find(
-        (tr) => tr.title.toLowerCase() === alias
-      );
-    }
-
-    if (!matchedTray) {
-      matchedTray = trays.find((tr) => {
-        const trTitle = tr.title.toLowerCase();
-        return trTitle.includes(cleanFilter) || cleanFilter.includes(trTitle);
-      });
-    }
-
-    // Default to the first tray if no filter match, keeping it 100% OTT-specific
-    if (!matchedTray && trays.length > 0) {
-      matchedTray = trays[0];
-    }
+    const matchedTray = selectTrayForFilter(trays, cleanFilter, prefix, aliasMap);
 
     if (matchedTray && matchedTray.items.length > 0) {
       const effectiveBaseUrl = await getNetMirrorBaseUrl(providerContext);
@@ -1655,9 +1772,13 @@ export const netMirrorGetPosts = async ({
       });
     }
 
-    // Ultimate fallback if search returned 0 results: use first OTT tray
-    if (catalog.length === 0 && trays.length > 0 && trays[0].items.length > 0) {
-      for (const it of trays[0].items) {
+    // Ultimate fallback if search returned 0 results: use the filter's mapped OTT tray
+    const fallbackTray =
+      trays.length > 0
+        ? trays[getFallbackTrayIndex(cleanFilter, prefix, trays.length)]
+        : undefined;
+    if (catalog.length === 0 && fallbackTray && fallbackTray.items.length > 0) {
+      for (const it of fallbackTray.items) {
         const title = titleCache.get(it.id) || it.alt?.trim() || `Item ${it.id}`;
         const image = it.image || getPosterUrl(it.id, prefix);
         const link = `${it.id}|${prefix}|${encodeURIComponent(title)}`;

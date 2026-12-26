@@ -1185,3 +1185,98 @@ test("NetMirror classifies movies with null/placeholder episodes or type=m as di
   assert.equal(eps.length, 1);
   assert.equal(eps[0].link, "9101||Mini%20Series|1|1");
 });
+
+test("netMirrorGetPosts returns distinct trays when home tray titles do not match catalog filters", async () => {
+  const nm = loadNetMirror();
+  const multiTrayHtml = `
+    <div class="tray-container">
+      <h2>Trending Picks</h2>
+      <article><a data-post="101"><img data-src="https://imgcdn.kim/poster/v/101.jpg" alt="Title A" /></a></article>
+    </div>
+    <div class="tray-container">
+      <h2>Critically Acclaimed</h2>
+      <article><a data-post="202"><img data-src="https://imgcdn.kim/poster/v/202.jpg" alt="Title B" /></a></article>
+    </div>
+    <div class="tray-container">
+      <h2>Fresh Releases</h2>
+      <article><a data-post="303"><img data-src="https://imgcdn.kim/poster/v/303.jpg" alt="Title C" /></a></article>
+    </div>
+    <div class="tray-container">
+      <h2>Weekend Watchlist</h2>
+      <article><a data-post="404"><img data-src="https://imgcdn.kim/poster/v/404.jpg" alt="Title D" /></a></article>
+    </div>
+  `;
+  const ctx = {
+    cheerio,
+    kvStore: createKvStore({
+      netmirror_base_url: { baseUrl: "https://provider.example", ts: Date.now() },
+      t_hash_t: VALID_TOKEN,
+    }),
+    axios: {
+      get: async () => ({ status: 200, headers: {}, data: multiTrayHtml }),
+    },
+  };
+
+  const nfFilters = [
+    "Only on Netflix",
+    "New on Netflix",
+    "Blockbuster Movies",
+    "US TV Shows Dubbed in Hindi",
+  ];
+  const titles = [];
+  for (const filter of nfFilters) {
+    const posts = await nm.netMirrorGetPosts({
+      filter,
+      page: 1,
+      prefix: "",
+      providerContext: ctx,
+    });
+    assert.equal(posts.length, 1);
+    titles.push(posts[0].title);
+  }
+  assert.equal(new Set(titles).size, 4, `Expected 4 distinct trays, got: ${titles}`);
+
+  // Token overlap + unclaimed sibling distribution avoids collisions too
+  const mixedNm = loadNetMirror();
+  const mixedHtml = `
+    <div class="tray-container">
+      <h2>New Releases</h2>
+      <article><a data-post="501"><img data-src="https://imgcdn.kim/poster/v/501.jpg" alt="Mixed New" /></a></article>
+    </div>
+    <div class="tray-container">
+      <h2>Hindi Dubbed</h2>
+      <article><a data-post="502"><img data-src="https://imgcdn.kim/poster/v/502.jpg" alt="Mixed Hindi" /></a></article>
+    </div>
+    <div class="tray-container">
+      <h2>Spotlight Picks</h2>
+      <article><a data-post="503"><img data-src="https://imgcdn.kim/poster/v/503.jpg" alt="Mixed Spotlight" /></a></article>
+    </div>
+    <div class="tray-container">
+      <h2>Late Night Hits</h2>
+      <article><a data-post="504"><img data-src="https://imgcdn.kim/poster/v/504.jpg" alt="Mixed Late" /></a></article>
+    </div>
+  `;
+  const mixedCtx = {
+    cheerio,
+    kvStore: createKvStore({
+      netmirror_base_url: { baseUrl: "https://provider.example", ts: Date.now() },
+      t_hash_t: VALID_TOKEN,
+    }),
+    axios: {
+      get: async () => ({ status: 200, headers: {}, data: mixedHtml }),
+    },
+  };
+  const mixedTitles = [];
+  for (const filter of nfFilters) {
+    const posts = await mixedNm.netMirrorGetPosts({
+      filter,
+      page: 1,
+      prefix: "",
+      providerContext: mixedCtx,
+    });
+    mixedTitles.push(posts[0].title);
+  }
+  assert.equal(mixedTitles[1], "Mixed New");
+  assert.equal(mixedTitles[3], "Mixed Hindi");
+  assert.equal(new Set(mixedTitles).size, 4, `Expected 4 distinct trays, got: ${mixedTitles}`);
+});
