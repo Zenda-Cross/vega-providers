@@ -1,6 +1,7 @@
 import { Stream, ProviderContext } from "../types";
 import { abyssExtractor } from "../extractors/abbasy";
 import { resolveFlixCloudMkv } from "../extractors/flixcloud";
+import { megaPlayExtractor } from "../extractors/megaplay";
 import { zypterExtractor } from "../extractors/zypter";
 import {
   buildHtmlHeaders,
@@ -77,6 +78,7 @@ const ABYSS_MARKERS = [
 const isZypterUrl = (u: string) => ZYPTER_HOSTS.some((h) => u.includes(h));
 const isAbyssUrl = (u: string) => ABYSS_MARKERS.some((m) => u.includes(m));
 const isPlyrWrapper = (u: string) => u.includes("player.php?data=");
+const isMegaPlayUrl = (u: string) => /megaplay(?:-\d+)?\./i.test(u);
 
 function extractDataParam(playerUrl: string): string | null {
   try {
@@ -327,6 +329,15 @@ async function extractNextJsServers(
           providerContext,
         ),
       );
+    } else if (isMegaPlayUrl(candidateUrl)) {
+      otherTasks.push(
+        megaPlayExtractor(candidateUrl, {
+          providerContext,
+          signal,
+          referer: `${target.origin}/`,
+          serverName: formatServerLabel(serverObj, "MegaPlay"),
+        }),
+      );
     } else if (isAbyssUrl(candidateUrl)) {
       otherTasks.push(
         abyssExtractor(
@@ -557,6 +568,14 @@ export const getStream = async function ({
       headers,
       providerContext,
     );
+  }
+
+  if (isMegaPlayUrl(url)) {
+    return megaPlayExtractor(url, {
+      providerContext,
+      signal: activeSignal,
+      referer: `${defaultBaseUrl}/`,
+    });
   }
 
   if (isAbyssUrl(url)) {

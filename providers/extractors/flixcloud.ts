@@ -62,6 +62,12 @@ export function decodeFlixCloudDevalue(data: any): FlixCloudDownloadMetadata {
     .trim()
     .replace(/\/+$/, "");
   const token = String(pick(download?.token) || "").trim();
+  const siteKey = String(pick(download?.siteKey) || "").trim();
+  const tokenPath = String(pick(download?.tokenPath) || "").trim();
+
+  if (fileId && base && !token && (siteKey || tokenPath)) {
+    throw new Error("FlixCloud download requires Cloudflare Turnstile verification");
+  }
 
   if (!fileId || !base || !token) {
     throw new Error("FlixCloud metadata is incomplete (missing fileId, base, or token)");

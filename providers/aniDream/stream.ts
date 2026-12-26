@@ -218,7 +218,7 @@ export const getStream = async function ({
       throw new Error(`No playback sources found for AniList ${anilistId} episode ${episode}`);
     }
 
-    const streams: Stream[] = [];
+    const hlsStreams: Stream[] = [];
     const seenUrls = new Set<string>();
 
     const streamHeaders = {
@@ -230,7 +230,7 @@ export const getStream = async function ({
         DEFAULT_USER_AGENT,
     };
 
-    for (const entry of isDownload ? [] : allResults) {
+    for (const entry of allResults) {
       const data = entry.pb.data;
       const streamUrl = typeof data?.streamUrl === "string" ? data.streamUrl.trim() : "";
       if (!streamUrl || seenUrls.has(streamUrl)) continue;
@@ -240,7 +240,7 @@ export const getStream = async function ({
       const skip = mapChaptersToSkip(data?.chapters);
       const audioLabel = formatAudioLabel(data?.audio, entry.dub);
 
-      streams.push({
+      hlsStreams.push({
         server: `Server ${entry.server}${audioLabel}`,
         link: streamUrl,
         type: "m3u8",
@@ -270,7 +270,7 @@ export const getStream = async function ({
       });
     }
 
-    if (isDownload && downloadTargets.length === 0) {
+    if (isDownload && downloadTargets.length === 0 && hlsStreams.length === 0) {
       throw new Error("No FlixCloud download codes available for this episode");
     }
 
@@ -296,11 +296,15 @@ export const getStream = async function ({
       }
     }
 
-    if (streams.length === 0 && resolvedStreams.length === 0 && lastError) {
+    if (isDownload && resolvedStreams.length > 0) {
+      return resolvedStreams;
+    }
+
+    if (hlsStreams.length === 0 && resolvedStreams.length === 0 && lastError) {
       throw lastError;
     }
 
-    return [...streams, ...resolvedStreams];
+    return [...hlsStreams, ...resolvedStreams];
   } catch (err) {
     throwProviderError("AniDream", "stream", err);
   }

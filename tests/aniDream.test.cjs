@@ -555,3 +555,82 @@ test("flixcloud handles OkHttp auto-redirect responseURL and 405 Range fallback"
   assert.equal(sawRange, true);
   assert.equal(res2.url, "https://dl.spacedl.top/dl/uuid-2/ep.mkv?sig=2");
 });
+
+test("flixcloud reports Turnstile requirement and aniDream falls back to HLS on download", async () => {
+  const flix = loadBrowserModule("flixcloud");
+  assert.throws(
+    () =>
+      flix.decodeFlixCloudDevalue({
+        nodes: [
+          {
+            data: [
+              { video: 1, download: 2 },
+              { fileId: 3, filename: 4 },
+              { disabled: 5, base: 6, siteKey: 7, tokenPath: 8 },
+              "uuid-turnstile",
+              "ep.mkv",
+              false,
+              "https://fetch8.flixcloud.cc",
+              "0x4AAAAAAGlLcdylCMMfHf3X",
+              "/d/code/token?v=2",
+            ],
+          },
+        ],
+      }),
+    /Turnstile/,
+  );
+
+  const { decodeSeroval } = createSerovalHelper();
+  const ctx = createBaseContext(async (_method, url) => {
+    if (url.includes("anidream.to/_serverFn/")) {
+      const payload = decodeSeroval(JSON.parse(new URL(url).searchParams.get("payload")));
+      return {
+        data: createServerFnBody({
+          ok: true,
+          data: {
+            server: payload.data.server,
+            fileCode: "turnstilecode",
+            audio: "dual",
+            audios: ["dual"],
+            streamUrl: `https://fetch.flixcloud.cc/_v${payload.data.server}/id/master.m3u8`,
+          },
+        }),
+      };
+    }
+    if (url === "https://flixcloud.cc/d/turnstilecode/__data.json") {
+      return {
+        status: 200,
+        data: {
+          nodes: [
+            {
+              data: [
+                { video: 1, download: 2 },
+                { fileId: 3, filename: 4 },
+                { disabled: 5, base: 6, siteKey: 7, tokenPath: 8 },
+                "uuid-turnstile",
+                "ep.mkv",
+                false,
+                "https://fetch8.flixcloud.cc",
+                "0x4AAAAAAGlLcdylCMMfHf3X",
+                "/d/turnstilecode/token?v=2",
+              ],
+            },
+          ],
+        },
+      };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const streamMod = loadBrowserModule("stream");
+  const streams = await streamMod.getStream({
+    link: "https://anidream.to/watch?id=178090&n=1&dub=1",
+    type: "series",
+    providerContext: ctx,
+    isDownload: true,
+  });
+  assert.deepEqual(
+    Array.from(streams, (s) => s.type),
+    ["m3u8", "m3u8"],
+  );
+});

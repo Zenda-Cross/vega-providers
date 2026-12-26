@@ -489,7 +489,7 @@
   {
     "display_name": "AnimeSalt",
     "value": "animesalt",
-    "version": "1.4",
+    "version": "1.5",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/animesalt.png",
     "type": "anime",
     "disabled": false,
@@ -586,7 +586,7 @@
   {
     "display_name": "AniDream",
     "value": "aniDream",
-    "version": "1.7",
+    "version": "1.8",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/aniDream.png",
     "type": "anime",
     "disabled": false,
