@@ -626,5 +626,13 @@
     "type": "anime",
     "disabled": false,
     "moduleVersionHeader": true
+  },
+  {
+    "display_name": "HDPlay4u",
+    "value": "hdplay4u",
+    "version": "1.0",
+    "icon": "",
+    "type": "global",
+    "disabled": false
   }
 ]
