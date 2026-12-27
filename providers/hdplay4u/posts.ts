@@ -3,77 +3,52 @@ import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
 
 const providerName = "HDPlay4u";
+const fallbackBaseUrl = "https://hdplay4u.net";
 
 function resolveUrl(baseUrl: string, href: string): string {
-  return href.startsWith("http") ? href : new URL(href, baseUrl).href;
+  return /^https?:\/\//i.test(href) ? href : new URL(href, baseUrl).href;
 }
 
-async function fetchPosts({
-  filter,
-  query,
-  page,
-  signal,
-  providerContext,
-}: {
-  filter?: string;
-  query?: string;
-  page: number;
-  signal?: AbortSignal;
-  providerContext: ProviderContext;
-}) {
+async function resolveBaseUrl(): Promise<string> {
   const configuredBaseUrl = await getBaseUrl("hdplay4u").catch(() => "");
-  const baseUrl = (configuredBaseUrl || "https://hdplay4u.net").replace(/\/$/, "");
-  const url = new URL(filter || "/", baseUrl);
-  if (query?.trim()) url.searchParams.set("q", query.trim());
-  if (page > 1) url.searchParams.set("page", String(page));
+  return (configuredBaseUrl || fallbackBaseUrl).replace(/\/+$/, "");
+}
 
-  const { axios, cheerio, commonHeaders } = providerContext;
-  const response = await axios.get(url.href, {
-    headers: commonHeaders,
-    signal,
-  });
-  const $ = cheerio.load(response.data || "");
-  const posts: Post[] = [];
-  const seen = new Set<string>();
+function mapSearchItem(baseUrl: string, item: any): Post | null {
+  const title = typeof item?.title === "string" ? item.title.trim() : "";
+  const key = String(item?.key || item?.imdb_id || item?.imdb || "").trim();
+  const isSeries = item?.media_type === "series";
+  const rawWatch =
+    typeof item?.watch === "string" && item.watch.trim()
+      ? item.watch.trim()
+      : key
+        ? `/${isSeries ? "series" : "watch"}/${key}`
+        : "";
+  if (!title || !rawWatch) return null;
 
-  $("article.poster-card").each((_: number, element: any) => {
-    const card = $(element);
-    const link = card.find("a.poster-link").first();
-    const href = link.attr("href");
-    if (!href) return;
-    const postUrl = resolveUrl(url.href, href);
-    if (seen.has(postUrl)) return;
+  const imdb =
+    typeof item?.imdb_id === "string" && /^tt\d+$/i.test(item.imdb_id.trim())
+      ? item.imdb_id.trim()
+      : typeof item?.imdb === "string" && /^tt\d+$/i.test(item.imdb.trim())
+        ? item.imdb.trim()
+        : undefined;
+  const tmdb = Number.isFinite(Number(item?.tmdb_id)) && Number(item.tmdb_id) > 0
+    ? Number(item.tmdb_id)
+    : undefined;
+  const rawImage =
+    item?.poster || item?.poster_sm || item?.poster_url || item?.backdrop || "";
+  const ids = imdb || tmdb ? { ...(imdb ? { imdb } : {}), ...(tmdb ? { tmdb } : {}) } : undefined;
+  const year = item?.year ? String(item.year).trim() : undefined;
 
-    const title =
-      link.attr("aria-label")?.trim() ||
-      card.attr("data-title")?.trim() ||
-      card.find(".poster-name").first().text().trim();
-    if (!title) return;
-
-    if (query?.trim()) {
-      const haystack = `${card.attr("data-search") || ""} ${card.attr("data-title") || ""} ${title}`.toLowerCase();
-      const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-      if (!terms.every((term) => haystack.includes(term))) return;
-    }
-
-    const image =
-      card.find("img").first().attr("src") ||
-      card.find("img").first().attr("data-src") ||
-      "";
-    const imdbMatch = postUrl.match(/(?:tt\d+)$/);
-    const isSeries = /\/series\//.test(postUrl);
-    seen.add(postUrl);
-    posts.push({
-      title,
-      link: postUrl,
-      image: image ? resolveUrl(url.href, image) : "",
-      id: imdbMatch?.[0],
-      type: isSeries ? "series" : "movie",
-      ids: imdbMatch ? { imdb: imdbMatch[0] } : undefined,
-    });
-  });
-
-  return posts;
+  return {
+    title,
+    link: resolveUrl(baseUrl, rawWatch),
+    image: rawImage ? resolveUrl(baseUrl, String(rawImage)) : "",
+    ...(imdb ? { id: imdb } : {}),
+    type: isSeries ? "series" : "movie",
+    ...(ids ? { ids } : {}),
+    ...(year ? { tag: year } : {}),
+  };
 }
 
 export const getPosts = async function ({
@@ -88,12 +63,51 @@ export const getPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   try {
-    return await fetchPosts({
-      filter,
-      page,
+    const baseUrl = await resolveBaseUrl();
+    const url = new URL(filter || "/", `${baseUrl}/`);
+    if (page > 1) url.searchParams.set("page", String(page));
+
+    const { axios, cheerio, commonHeaders } = providerContext;
+    const response = await axios.get(url.href, {
+      headers: commonHeaders,
       signal,
-      providerContext,
     });
+    const $ = cheerio.load(response.data || "");
+    const posts: Post[] = [];
+    const seen = new Set<string>();
+
+    $("article.poster-card").each((_: number, element: any) => {
+      const card = $(element);
+      const link = card.find("a.poster-link").first();
+      const href = link.attr("href");
+      if (!href) return;
+      const postUrl = resolveUrl(`${baseUrl}/`, href);
+      if (seen.has(postUrl)) return;
+
+      const title =
+        link.attr("aria-label")?.trim() ||
+        card.attr("data-title")?.trim() ||
+        card.find(".poster-name").first().text().trim();
+      if (!title) return;
+
+      const image =
+        card.find("img").first().attr("src") ||
+        card.find("img").first().attr("data-src") ||
+        "";
+      const imdbMatch = postUrl.match(/(tt\d+)(?:[/?#]|$)/i);
+      const isSeries = /\/series\//.test(postUrl);
+      seen.add(postUrl);
+      posts.push({
+        title,
+        link: postUrl,
+        image: image ? resolveUrl(`${baseUrl}/`, image) : "",
+        ...(imdbMatch ? { id: imdbMatch[1] } : {}),
+        type: isSeries ? "series" : "movie",
+        ...(imdbMatch ? { ids: { imdb: imdbMatch[1] } } : {}),
+      });
+    });
+
+    return posts;
   } catch (error) {
     throwProviderError(providerName, "getPosts", error);
   }
@@ -111,12 +125,40 @@ export const getSearchPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   try {
-    return await fetchPosts({
-      query: searchQuery,
-      page,
+    const query = searchQuery?.trim();
+    if (!query) return [];
+
+    const baseUrl = await resolveBaseUrl();
+    const url = new URL("/api/search.php", `${baseUrl}/`);
+    url.searchParams.set("q", query);
+    url.searchParams.set("page", String(page > 0 ? page : 1));
+
+    const { axios, commonHeaders } = providerContext;
+    const response = await axios.get(url.href, {
+      headers: {
+        ...commonHeaders,
+        Referer: `${baseUrl}/`,
+      },
       signal,
-      providerContext,
     });
+    const data =
+      typeof response.data === "string"
+        ? JSON.parse(response.data)
+        : response.data;
+    if (!data || !Array.isArray(data.items)) return [];
+    if (Number.isFinite(Number(data.pages)) && Number(data.pages) > 0 && page > Number(data.pages)) {
+      return [];
+    }
+
+    const posts: Post[] = [];
+    const seen = new Set<string>();
+    for (const item of data.items) {
+      const post = mapSearchItem(`${baseUrl}/`, item);
+      if (!post || seen.has(post.link)) continue;
+      seen.add(post.link);
+      posts.push(post);
+    }
+    return posts;
   } catch (error) {
     throwProviderError(providerName, "getSearchPosts", error);
   }

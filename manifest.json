@@ -631,8 +631,8 @@
     "display_name": "HDPlay4u",
     "value": "hdplay4u",
     "version": "1.0",
-    "icon": "",
+    "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/hdplay4u.png",
     "type": "global",
-    "disabled": false
+    "disabled": true
   }
 ]

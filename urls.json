@@ -1,8 +1,4 @@
 {
-  "hdplay4u": {
-    "name": "HDPlay4u",
-    "url": "https://hdplay4u.net"
-  },
   "Moviesmod": {
     "name": "Moviesmod",
     "url": "https://moviesmod.ceo"
@@ -214,5 +210,9 @@
   "ExtraFlix": {
     "name": "ExtraFlix",
     "url": "https://e16.extraflix.mobi"
+  },
+  "hdplay4u": {
+    "name": "HDPlay4u",
+    "url": "https://hdplay4u.net"
   }
 }

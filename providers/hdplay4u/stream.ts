@@ -17,7 +17,7 @@ export const getStream = async function ({
   try {
     const { axios, commonHeaders } = providerContext;
     const response = await axios.get(link, { headers: commonHeaders, signal });
-    const html = response.data || "";
+    const html = typeof response.data === "string" ? response.data : "";
     const m3u8 = html.match(/https?:[^"'\s]+\.m3u8[^"'\s]*/i)?.[0];
     if (!m3u8) return [];
 

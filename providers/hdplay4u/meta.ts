@@ -1,6 +1,7 @@
 import { Info, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 const providerName = "HDPlay4u";
 
@@ -26,27 +27,53 @@ export const getMeta = async function ({
 }): Promise<Info> {
   try {
     const configuredBaseUrl = await getBaseUrl("hdplay4u").catch(() => "");
-    const baseUrl = (configuredBaseUrl || "https://hdplay4u.net").replace(/\/$/, "");
-    const url = link.startsWith("http") ? link : new URL(link, baseUrl).href;
+    const baseUrl = (configuredBaseUrl || "https://hdplay4u.net").replace(/\/+$/, "");
+    const url = /^https?:\/\//i.test(link) ? link : new URL(link, `${baseUrl}/`).href;
     const { axios, commonHeaders } = providerContext;
     const response = await axios.get(url, { headers: commonHeaders, signal });
-    const html = response.data || "";
+    const html = typeof response.data === "string" ? response.data : "";
 
     const series = scriptObject(html, "window.__PA_SERIES__");
     if (series) {
-      const linkList = Object.values(series.seasons || {}).map((season: any) => ({
-        seasonNumber: Number(season.number),
-        title: season.label || season.name || `Season ${season.number}`,
-        directLinks: Object.values(season.episodes || {}).map((episode: any) => ({
-          seasonNumber: Number(season.number),
-          episodeNumber: Number(episode.number),
-          title: episode.title || `Episode ${episode.number}`,
-          link: `${url.replace(/\/s-\d+\/ep-\d+.*$/i, "")}/s-${String(season.number).padStart(2, "0")}/ep-${String(episode.number).padStart(2, "0")}`,
-          type: "series" as const,
-          description: episode.overview,
-          image: episode.still,
-        })),
-      }));
+      const seriesBaseUrl = url
+        .replace(/[?#].*$/, "")
+        .replace(/\/s-\d+\/ep-\d+.*$/i, "")
+        .replace(/\/+$/, "");
+
+      const sortedSeasons = Object.values(series.seasons || {}).sort(
+        (a: any, b: any) => (Number(a?.number) || 0) - (Number(b?.number) || 0),
+      );
+
+      const linkList = sortedSeasons.map((season: any) => {
+        const seasonNumber = toValidSeason(season?.number);
+        const seasonPath = String(seasonNumber ?? Number(season?.number ?? 0)).padStart(2, "0");
+        const sortedEpisodes = Object.values(season?.episodes || {}).sort(
+          (a: any, b: any) => (Number(a?.number) || 0) - (Number(b?.number) || 0),
+        );
+
+        return {
+          ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+          title: season?.label || season?.name || `Season ${season?.number ?? ""}`.trim(),
+          directLinks: sortedEpisodes.map((episode: any) => {
+            const episodeNumber = toValidEpisode(episode?.number);
+            const epPath = String(episodeNumber ?? Number(episode?.number ?? 0)).padStart(2, "0");
+            return {
+              ...(seasonNumber !== undefined ? { seasonNumber } : {}),
+              ...(episodeNumber !== undefined ? { episodeNumber } : {}),
+              title: episode?.title || `Episode ${episode?.number ?? ""}`.trim(),
+              link: `${seriesBaseUrl}/s-${seasonPath}/ep-${epPath}`,
+              type: "series" as const,
+              description: episode?.overview,
+              image: episode?.still,
+            };
+          }),
+        };
+      });
+
+      const tmdbId =
+        Number.isFinite(Number(series.tmdb_id)) && Number(series.tmdb_id) > 0
+          ? Number(series.tmdb_id)
+          : undefined;
 
       return {
         title: series.title,
@@ -54,7 +81,7 @@ export const getMeta = async function ({
         poster: series.poster,
         synopsis: series.overview || "",
         imdbId: series.imdb_id || "",
-        tmdbId: series.tmdb_id,
+        ...(tmdbId !== undefined ? { tmdbId } : {}),
         type: "series",
         linkList,
         webUrl: url,
@@ -71,7 +98,7 @@ export const getMeta = async function ({
       poster: movie.poster_url,
       synopsis: movie.overview || "",
       imdbId: movie.imdb_id || "",
-      tmdbId: movie.tmdb_id,
+      ...(movie.tmdb_id ? { tmdbId: movie.tmdb_id } : {}),
       type: "movie",
       linkList: [
         {
