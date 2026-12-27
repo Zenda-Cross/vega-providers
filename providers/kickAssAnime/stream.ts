@@ -1,5 +1,130 @@
-import { ProviderContext, Stream, TextTracks } from "../types";
+import { DownloadOption, ProviderContext, Stream, TextTracks } from "../types";
 import { KAA_HEADERS as defaultHeaders, resolveKaaBaseUrl } from "./baseUrl";
+
+const hlsAttribute = (line: string, name: string): string | undefined => {
+  const match = line.match(new RegExp(`[:,]\\s*${name}=("([^"]*)"|[^,]*)`));
+  return match ? (match[2] ?? match[1]) : undefined;
+};
+
+const resolvePlaylistUrl = (target: string, baseUrl: string): string => {
+  try {
+    return new URL(target, baseUrl).toString();
+  } catch {
+    return target.startsWith("http")
+      ? target
+      : baseUrl.substring(0, baseUrl.lastIndexOf("/") + 1) + target;
+  }
+};
+
+function parseMasterDownloadOptions(
+  content: string,
+  manifestUrl: string
+): {
+  downloadOptions: DownloadOption[];
+  variants: { quality: string; url: string; bandwidth: number }[];
+} {
+  const lines = content.split("\n").map((line) => line.trim());
+  const audioByGroup = new Map<
+    string,
+    { name: string; language?: string; uri?: string; isDefault: boolean }[]
+  >();
+
+  for (const line of lines) {
+    if (!line.startsWith("#EXT-X-MEDIA:")) continue;
+    if (hlsAttribute(line, "TYPE") !== "AUDIO") continue;
+    const groupId = hlsAttribute(line, "GROUP-ID");
+    if (!groupId) continue;
+    const rawUri = hlsAttribute(line, "URI");
+    const name =
+      hlsAttribute(line, "NAME") ||
+      hlsAttribute(line, "LANGUAGE") ||
+      "Audio";
+    const language = hlsAttribute(line, "LANGUAGE");
+    const isDefault =
+      hlsAttribute(line, "DEFAULT") === "YES" ||
+      hlsAttribute(line, "AUTOSELECT") === "YES";
+    const list = audioByGroup.get(groupId) || [];
+    list.push({
+      name,
+      language,
+      uri: rawUri ? resolvePlaylistUrl(rawUri, manifestUrl) : undefined,
+      isDefault,
+    });
+    audioByGroup.set(groupId, list);
+  }
+
+  const variants: {
+    quality: string;
+    url: string;
+    bandwidth: number;
+    audioGroup?: string;
+  }[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.startsWith("#EXT-X-STREAM-INF")) continue;
+    const resMatch = line.match(/RESOLUTION=\d+x(\d+)/);
+    const bwMatch = line.match(/BANDWIDTH=(\d+)/);
+    const bandwidth = bwMatch ? parseInt(bwMatch[1], 10) : 0;
+    const quality = resMatch ? `${resMatch[1]}p` : "Auto";
+    const audioGroup = hlsAttribute(line, "AUDIO");
+
+    let nextUrl = "";
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j] && !lines[j].startsWith("#")) {
+        nextUrl = lines[j];
+        break;
+      }
+    }
+    if (!nextUrl) continue;
+    variants.push({
+      quality,
+      url: resolvePlaylistUrl(nextUrl, manifestUrl),
+      bandwidth,
+      audioGroup,
+    });
+  }
+
+  variants.sort((a, b) => b.bandwidth - a.bandwidth);
+
+  const downloadOptions: DownloadOption[] = [];
+  const usedIds = new Set<string>();
+  const makeId = (base: string) => {
+    const slug = base.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "option";
+    let candidate = slug;
+    let suffix = 2;
+    while (usedIds.has(candidate)) {
+      candidate = `${slug}-${suffix++}`;
+    }
+    usedIds.add(candidate);
+    return candidate;
+  };
+
+  for (const variant of variants) {
+    const audioTracks = variant.audioGroup
+      ? audioByGroup.get(variant.audioGroup) || []
+      : [];
+    if (audioTracks.length > 0) {
+      for (const track of audioTracks) {
+        downloadOptions.push({
+          id: makeId(`${variant.quality}-${track.language || track.name}`),
+          quality: variant.quality,
+          audio: track.name,
+          link: variant.url,
+          ...(track.uri ? { audioLink: track.uri } : {}),
+        });
+      }
+    } else {
+      downloadOptions.push({
+        id: makeId(variant.quality),
+        quality: variant.quality,
+        link: variant.url,
+      });
+    }
+  }
+
+  return { downloadOptions, variants };
+}
 
 function fixUrl(rawUrl: string, baseUrl: string): string {
   let trimmed = rawUrl.trim();
@@ -152,40 +277,42 @@ export const getStream = async function ({
         }
 
         if (manifestUrl.includes(".m3u8")) {
-          // Add Auto master stream
-          streams.push({
+          const autoStream: Stream = {
             server: `${srv.name} (Auto)`,
             link: manifestUrl,
             type: "m3u8",
             quality: "auto",
             subtitles: subtitles.length > 0 ? subtitles : undefined,
             headers: hlsHeaders,
-          });
+          };
+          streams.push(autoStream);
 
-          // Try fetching master m3u8 to extract sub-streams
+          // Try fetching master m3u8 to populate downloadOptions and sub-streams
           try {
-            const m3u8Res = await axios.get(manifestUrl, { headers: hlsHeaders });
-            const lines = m3u8Res.data.split("\n");
-            const baseUrl = manifestUrl.substring(0, manifestUrl.lastIndexOf("/") + 1);
-
-            for (let i = 0; i < lines.length; i++) {
-              const line = lines[i].trim();
-              if (line.startsWith("#EXT-X-STREAM-INF")) {
-                const resMatch = line.match(/RESOLUTION=\d+x(\d+)/);
-                const quality = resMatch ? `${resMatch[1]}p` : "unknown";
-                const nextLine = lines[i + 1]?.trim();
-                if (nextLine && !nextLine.startsWith("#")) {
-                  const streamUrl = nextLine.startsWith("http") ? nextLine : baseUrl + nextLine;
-                  streams.push({
-                    server: `${srv.name} (${quality})`,
-                    link: streamUrl,
-                    type: "m3u8",
-                    quality,
-                    subtitles: subtitles.length > 0 ? subtitles : undefined,
-                    headers: hlsHeaders,
-                  });
-                }
-              }
+            const m3u8Res = await axios.get(manifestUrl, {
+              headers: hlsHeaders,
+              signal,
+            });
+            const m3u8Text =
+              typeof m3u8Res.data === "string"
+                ? m3u8Res.data
+                : String(m3u8Res.data || "");
+            const { downloadOptions, variants } = parseMasterDownloadOptions(
+              m3u8Text,
+              manifestUrl
+            );
+            if (downloadOptions.length > 0) {
+              autoStream.downloadOptions = downloadOptions;
+            }
+            for (const variant of variants) {
+              streams.push({
+                server: `${srv.name} (${variant.quality})`,
+                link: variant.url,
+                type: "m3u8",
+                quality: variant.quality,
+                subtitles: subtitles.length > 0 ? subtitles : undefined,
+                headers: hlsHeaders,
+              });
             }
           } catch {
             // Master stream is already present in streams list

@@ -450,7 +450,7 @@
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kickAssAnime.png",
     "display_name": "KickAssAnime",
     "value": "kickAssAnime",
-    "version": "1.7",
+    "version": "1.8",
     "type": "anime",
     "disabled": false
   },
