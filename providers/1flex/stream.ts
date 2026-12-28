@@ -1,4 +1,5 @@
 import { Stream, ProviderContext, TextTracks } from "../types";
+import { attachHlsDownloadOptions } from "../hlsDownloadOptions";
 import { decryptStreamPayload, extractVidukiStreams } from "./crypto";
 import { extractVidyStreams } from "./vidy";
 import { verifyStreams } from "./probe";
@@ -256,7 +257,7 @@ export const getStream = async function ({
     mergedSubs.push(sub);
   }
 
-  return combined.map((s) => ({
+  const enriched = combined.map((s) => ({
     ...s,
     subtitles:
       s.subtitles && s.subtitles.length > 0
@@ -265,4 +266,5 @@ export const getStream = async function ({
         ? mergedSubs
         : undefined,
   }));
+  return attachHlsDownloadOptions(enriched, axios, signal);
 };

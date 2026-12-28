@@ -1,3 +1,4 @@
+import { attachHlsDownloadOptions } from "../hlsDownloadOptions";
 import { throwProviderError } from "../providerErrors";
 import { ProviderContext, SkipInterval, Stream, TextTracks } from "../types";
 import {
@@ -299,6 +300,8 @@ export const getStream = async function ({
     if (isDownload && resolvedStreams.length > 0) {
       return resolvedStreams;
     }
+
+    await attachHlsDownloadOptions(hlsStreams, providerContext.axios, signal);
 
     if (hlsStreams.length === 0 && resolvedStreams.length === 0 && lastError) {
       throw lastError;

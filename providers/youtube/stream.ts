@@ -1,4 +1,5 @@
 import { Stream, ProviderContext, TextTracks } from "../types";
+import { attachHlsDownloadOptions } from "../hlsDownloadOptions";
 
 function extractVideoId(link: string): string {
   const match =
@@ -282,6 +283,7 @@ export const getStream = async function ({
     }
   }
 
+  await attachHlsDownloadOptions(uniqueStreams, axios, signal);
   sortStreams(uniqueStreams, preferredQuality, isDownload);
   return uniqueStreams;
 };

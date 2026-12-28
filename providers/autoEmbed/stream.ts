@@ -1,4 +1,5 @@
 import { Stream, ProviderContext, TextTracks, SkipInterval } from "../types";
+import { attachHlsDownloadOptions } from "../hlsDownloadOptions";
 import { fetchTheIntroDbSkipTimings } from "../theintrodb";
 import { extractCinejoyStreams } from "../extractors/cinejoy";
 import { extractMovyStreams } from "../extractors/movy";
@@ -221,6 +222,7 @@ export const getStream = async ({
       return 0;
     });
 
+    await attachHlsDownloadOptions(cleanStreams, providerContext.axios, signal);
     console.log(`MultiStream resolved ${cleanStreams.length} stream(s)`);
     return cleanStreams;
   } catch (err) {
