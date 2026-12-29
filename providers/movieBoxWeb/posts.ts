@@ -78,7 +78,7 @@ function collectSubjectPreviews(value: unknown): Map<string, SubjectPreview> {
   return subjects;
 }
 
-const DETAIL_PREFIXES = ["/moviesDetail/", "/movies/"];
+const DETAIL_PREFIXES = ["/moviesDetail/", "/movies/", "/detail/"];
 
 function extractDetailPath(href: string): string | undefined {
   for (const prefix of DETAIL_PREFIXES) {
@@ -96,10 +96,10 @@ async function fetchPosts(
   providerContext: ProviderContext,
 ): Promise<Post[]> {
   const baseUrl = await getProviderBaseUrl();
-  const response = await fetch(absoluteUrl(baseUrl, path), { signal });
-  if (!response.ok) throw new Error(`MovieBox Web returned ${response.status}`);
-
-  const html = await response.text();
+  const { data: html } = await providerContext.axios.get<string>(
+    absoluteUrl(baseUrl, path),
+    { headers: { ...providerContext.commonHeaders, Accept: "text/html" }, signal, responseType: "text" },
+  );
   const $ = providerContext.cheerio.load(html);
   const subjects = collectSubjectPreviews(
     parseNuxtData(html, providerContext.cheerio),
@@ -107,7 +107,8 @@ async function fetchPosts(
   const posts: Post[] = [];
   const seen = new Set<string>();
 
-  $('a[href^="/moviesDetail/"], a[href^="/movies/"]').each((_, element) => {
+  const cardSelector = DETAIL_PREFIXES.map((prefix) => `a[href^="${prefix}"]`).join(", ");
+  $(cardSelector).each((_, element) => {
     const card = $(element);
     const href = card.attr("href") || "";
     const slug = extractDetailPath(href);
