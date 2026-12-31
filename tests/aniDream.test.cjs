@@ -218,16 +218,19 @@ test("meta and episodes resolve synopsis, rating, backdrop, poster, logo, and on
         }),
       };
     }
-    if (url.includes("33c4f1e3")) {
+    if (url.includes("64137805")) {
       return {
-        data: createServerFnBody([
-          {
-            number: 1,
-            title: { english: "To You, in 2000 Years" },
-            thumbnail: "https://example.com/ep1.jpg",
-            has_dub: true,
-          },
-        ]),
+        data: createServerFnBody({
+          rows: [
+            {
+              number: 1,
+              title: { english: "To You, in 2000 Years" },
+              thumbnail: "https://example.com/ep1.jpg",
+              has_dub: true,
+            },
+          ],
+          total: 1,
+        }),
       };
     }
     if (url.includes("93a33c99")) {
@@ -289,8 +292,8 @@ test("meta falls back gracefully to banner_image/cover_image and omits failed/nu
         }),
       };
     }
-    if (url.includes("33c4f1e3")) {
-      return { data: createServerFnBody([]) };
+    if (url.includes("64137805")) {
+      return { data: createServerFnBody({ rows: [], total: 0 }) };
     }
     if (url.includes("93a33c99")) {
       throw new Error("Logo endpoint failed");
@@ -632,5 +635,188 @@ test("flixcloud reports Turnstile requirement and aniDream falls back to HLS on 
   assert.deepEqual(
     Array.from(streams, (s) => s.type),
     ["m3u8", "m3u8"],
+  );
+});
+
+test("getStream sends ephemeral P-256 public key and decrypts sealed ECDH + AES-256-GCM payloads with server 3 fallback", async () => {
+  const nodeCrypto = require("node:crypto");
+  const subtle = nodeCrypto.webcrypto.subtle;
+  const toB64u = (buf) =>
+    Buffer.from(buf)
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  const fromB64u = (str) => {
+    const s = str.replace(/-/g, "+").replace(/_/g, "/");
+    return Buffer.from(s + "=".repeat((4 - (s.length % 4)) % 4), "base64");
+  };
+
+  async function sealPlayback(clientPubB64u, aadText, dataObj) {
+    const srvKp = await subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-256" },
+      true,
+      ["deriveBits"],
+    );
+    const cliPub = await subtle.importKey(
+      "raw",
+      fromB64u(clientPubB64u),
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      [],
+    );
+    const bits = await subtle.deriveBits(
+      { name: "ECDH", public: cliPub },
+      srvKp.privateKey,
+      256,
+    );
+    const hk = await subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
+    const aesKey = await subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: new Uint8Array(32),
+        info: Buffer.from("anidream-stream-v1"),
+      },
+      hk,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt"],
+    );
+    const iv = nodeCrypto.randomBytes(12);
+    const ct = await subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: Buffer.from(aadText) },
+      aesKey,
+      Buffer.from(JSON.stringify(dataObj)),
+    );
+    const epk = toB64u(await subtle.exportKey("raw", srvKp.publicKey));
+    return {
+      v: 1,
+      epk,
+      iv: toB64u(iv),
+      ct: toB64u(ct),
+    };
+  }
+
+  const { decodeSeroval } = createSerovalHelper();
+  const seenServers = [];
+  let randomCalls = 0;
+
+  const ctx = createBaseContext(async (_method, url) => {
+    if (url.includes("5ebed94e")) {
+      const payload = decodeSeroval(JSON.parse(new URL(url).searchParams.get("payload")));
+      const req = payload.data;
+      assert.equal(typeof req.key, "string");
+      assert.equal(fromB64u(req.key).length, 65);
+      assert.equal(fromB64u(req.key)[0], 0x04);
+      seenServers.push(req.server);
+
+      if (req.server !== 3) {
+        return { data: createServerFnBody({ ok: false, error: "Unavailable" }) };
+      }
+
+      assert.equal(req.fallback, 2);
+      const aad = `${req.anilistId}:${req.episode}:${req.dub ? "dub" : "sub"}:${req.server}`;
+      const sealed = await sealPlayback(req.key, aad, {
+        server: 3,
+        hardsub: true,
+        audio: "native",
+        audios: ["native"],
+        streamUrl: "https://fetch11.flixcloud.cc/_v7/sealed-id/master.m3u8",
+        subtitles: [
+          { label: "English", url: "https://sub.test/en.vtt", type: "vtt", language: "en" },
+        ],
+        chapters: [{ title: "Intro", start: 0, end: 85, type: "op" }],
+      });
+      return { data: createServerFnBody({ ok: true, sealed }) };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  });
+  ctx.Crypto = {
+    getRandomBytesAsync: async (n) => {
+      randomCalls++;
+      return new Uint8Array(nodeCrypto.randomBytes(n));
+    },
+  };
+
+  const streamMod = loadBrowserModule("stream");
+  const streams = await streamMod.getStream({
+    link: "https://anidream.to/watch?id=216620&n=1",
+    type: "series",
+    signal: new AbortController().signal,
+    providerContext: ctx,
+    isDownload: false,
+  });
+
+  assert.ok(randomCalls >= 3);
+  assert.deepEqual(seenServers.sort(), [1, 2, 3]);
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].server, "Server 3 (Hardsub)");
+  assert.equal(streams[0].link, "https://fetch11.flixcloud.cc/_v7/sealed-id/master.m3u8");
+  assert.equal(streams[0].subtitles?.[0]?.type, "text/vtt");
+  assert.deepEqual(JSON.parse(JSON.stringify(streams[0].skip)), [
+    { title: "Intro", from: 0, to: 85 },
+  ]);
+});
+
+test("crypto rejects tampered sealed ciphertext/AAD and invalid curve keys", async () => {
+  const nodeCrypto = require("node:crypto");
+  const subtle = nodeCrypto.webcrypto.subtle;
+  const toB64u = (buf) =>
+    Buffer.from(buf)
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  const fromB64u = (str) => {
+    const s = str.replace(/-/g, "+").replace(/_/g, "/");
+    return Buffer.from(s + "=".repeat((4 - (s.length % 4)) % 4), "base64");
+  };
+
+  const cryptoMod = loadBrowserModule("crypto");
+  const session = await cryptoMod.createEphemeralEcdhSession({});
+
+  const srvKp = await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const cliPub = await subtle.importKey("raw", fromB64u(session.publicKey), { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const bits = await subtle.deriveBits({ name: "ECDH", public: cliPub }, srvKp.privateKey, 256);
+  const hk = await subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
+  const aesKey = await subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: Buffer.from("anidream-stream-v1") },
+    hk,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const iv = nodeCrypto.randomBytes(12);
+  const ct = await subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: Buffer.from("1:1:sub:2") },
+    aesKey,
+    Buffer.from(JSON.stringify({ ok: true })),
+  );
+  const epkBytes = new Uint8Array(await subtle.exportKey("raw", srvKp.publicKey));
+  const sealed = {
+    v: 1,
+    epk: toB64u(epkBytes),
+    iv: toB64u(iv),
+    ct: toB64u(ct),
+  };
+
+  // Wrong AAD must fail GCM tag verification
+  assert.throws(() => session.open(sealed, "1:2:sub:2"), /authentication tag mismatch/);
+
+  // Tampered ciphertext must fail GCM tag verification
+  const tamperedCt = new Uint8Array(ct);
+  tamperedCt[0] ^= 0xff;
+  assert.throws(
+    () => session.open({ ...sealed, ct: toB64u(tamperedCt) }, "1:1:sub:2"),
+    /authentication tag mismatch/,
+  );
+
+  // Off-curve peer key must be rejected
+  const badEpk = new Uint8Array(epkBytes);
+  badEpk[64] ^= 0x01;
+  assert.throws(
+    () => session.open({ ...sealed, epk: toB64u(badEpk) }, "1:1:sub:2"),
+    /not on curve/,
   );
 });

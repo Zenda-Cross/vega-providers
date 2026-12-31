@@ -586,7 +586,7 @@
   {
     "display_name": "AniDream",
     "value": "aniDream",
-    "version": "1.9",
+    "version": "1.10",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/aniDream.png",
     "type": "anime",
     "disabled": false,

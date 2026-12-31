@@ -9,31 +9,35 @@ import {
   resolveBaseUrl,
   SERVER_FNS,
 } from "./client";
+import { createEphemeralEcdhSession, SealedPayload } from "./crypto";
 import { resolveFlixCloudMkv } from "./flixcloud";
+
+interface PlaybackData {
+  fileCode?: string;
+  streamUrl?: string;
+  server?: number;
+  audio?: string;
+  audios?: string[];
+  subtitles?: Array<{
+    label?: string;
+    url?: string;
+    type?: string;
+    language?: string;
+    default?: boolean;
+  }>;
+  chapters?: Array<{
+    title?: string;
+    start?: number;
+    end?: number;
+    type?: string;
+  }>;
+}
 
 interface PlaybackResponse {
   ok?: boolean;
   error?: string;
-  data?: {
-    fileCode?: string;
-    streamUrl?: string;
-    server?: number;
-    audio?: string;
-    audios?: string[];
-    subtitles?: Array<{
-      label?: string;
-      url?: string;
-      type?: string;
-      language?: string;
-      default?: boolean;
-    }>;
-    chapters?: Array<{
-      title?: string;
-      start?: number;
-      end?: number;
-      type?: string;
-    }>;
-  };
+  sealed?: SealedPayload;
+  data?: PlaybackData;
 }
 
 function mapSubtitleType(rawType?: string, uri?: string): TextTracks[number]["type"] {
@@ -150,15 +154,40 @@ async function fetchPlayback(
     baseUrl: string;
     referer: string;
   },
-): Promise<{ dub: boolean; server: number; pb: PlaybackResponse } | null> {
+): Promise<{
+  dub: boolean;
+  server: number;
+  pb: { ok: true; data: PlaybackData };
+} | null> {
   try {
+    const session = await createEphemeralEcdhSession(options.providerContext);
     const pb = await callServerFn<PlaybackResponse>(
       SERVER_FNS.PLAYBACK,
-      { anilistId, episode, dub: Boolean(dub), server },
+      {
+        anilistId,
+        episode,
+        dub: Boolean(dub),
+        server,
+        ...(server === 3 ? { fallback: 2 } : {}),
+        key: session.publicKey,
+      },
       options,
     );
-    if (pb?.ok && pb.data) {
-      return { dub, server, pb };
+    if (!pb?.ok) {
+      return null;
+    }
+
+    if (pb.sealed) {
+      const aad = `${anilistId}:${episode}:${dub ? "dub" : "sub"}:${server}`;
+      const decrypted = session.open<PlaybackData>(pb.sealed, aad);
+      if (decrypted && typeof decrypted === "object") {
+        return { dub, server, pb: { ok: true, data: decrypted } };
+      }
+      return null;
+    }
+
+    if (pb.data) {
+      return { dub, server, pb: { ok: true, data: pb.data } };
     }
     return null;
   } catch {
@@ -184,12 +213,25 @@ export const getStream = async function ({
     const referer = buildWatchUrl(baseUrl, anilistId, episode);
     const reqOptions = { providerContext, signal, baseUrl, referer };
 
-    const subResults = (
+    let subResults = (
       await Promise.all([
         fetchPlayback(anilistId, episode, false, 1, reqOptions),
         fetchPlayback(anilistId, episode, false, 2, reqOptions),
       ])
     ).filter((r): r is NonNullable<typeof r> => Boolean(r));
+
+    if (subResults.length === 0) {
+      const hardsubFallback = await fetchPlayback(
+        anilistId,
+        episode,
+        false,
+        3,
+        reqOptions,
+      );
+      if (hardsubFallback) {
+        subResults = [hardsubFallback];
+      }
+    }
 
     const hasDualAudio = subResults.some(
       (r) =>
@@ -242,7 +284,10 @@ export const getStream = async function ({
       const audioLabel = formatAudioLabel(data?.audio, entry.dub);
 
       hlsStreams.push({
-        server: `Server ${entry.server}${audioLabel}`,
+        server:
+          entry.server === 3
+            ? "Server 3 (Hardsub)"
+            : `Server ${entry.server}${audioLabel}`,
         link: streamUrl,
         type: "m3u8",
         headers: streamHeaders,
