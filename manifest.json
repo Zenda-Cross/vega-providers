@@ -626,5 +626,14 @@
     "type": "anime",
     "disabled": false,
     "moduleVersionHeader": true
+  },
+  {
+    "display_name": "HDPlay4u",
+    "value": "hdplay4u",
+    "version": "1.3",
+    "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/hdplay4u.png",
+    "type": "global",
+    "disabled": false,
+    "moduleVersionHeader": true
   }
 ]
