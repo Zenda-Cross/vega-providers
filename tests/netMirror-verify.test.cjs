@@ -578,11 +578,36 @@ test("Concurrent getCachedHomeTrays calls coalesce into a single home fetch and 
   assert.deepEqual(traysC, traysA);
 });
 
-test("getNetMirrorBaseUrl resolves via check.php, caches in kvStore, coalesces concurrent lookups, honors baseUrlOverride, and falls back to net89.cc", async () => {
+test("NetMirror replaces cached connection-check hosts with the advertised API origin", async () => {
+  const { getNetMirrorBaseUrl } = loadNetMirror();
+  const checkUrl = "https://net9000.cc/check.php";
+  const kvStore = createKvStore({
+    netmirror_base_url: { baseUrl: "https://net9000.cc", ts: Date.now() },
+  });
+  const calls = [];
+  const ctx = {
+    kvStore,
+    commonHeaders: {},
+    axios: {
+      get: async (url) => {
+        calls.push(url);
+        if (url === checkUrl) {
+          return { data: 'const CHECK_URL = "https://net91.cc/block-check.php";' };
+        }
+        return { data: { token_hash: Buffer.from(checkUrl).toString("base64") } };
+      },
+    },
+  };
+  assert.equal(await getNetMirrorBaseUrl(ctx), "https://net91.cc");
+  assert.equal(kvStore.store.get("netmirror_base_url").baseUrl, "https://net91.cc");
+  assert.deepEqual(calls, ["https://mobiledetects.com/check.php", checkUrl]);
+});
+
+test("getNetMirrorBaseUrl resolves via check.php, caches in kvStore, coalesces concurrent lookups, honors baseUrlOverride, and falls back to net90.cc", async () => {
   // 1. Dynamic resolution + coalescing + kvStore cache
   {
     const { getNetMirrorBaseUrl, DEFAULT_NETMIRROR_BASE_URL } = loadNetMirror();
-    assert.equal(DEFAULT_NETMIRROR_BASE_URL, "https://net89.cc");
+    assert.equal(DEFAULT_NETMIRROR_BASE_URL, "https://net90.cc");
     const kvStore = createKvStore();
     let checkCalls = 0;
     const encoded = Buffer.from("https://net89.cc/mobile/home?app=1", "utf8").toString(
@@ -668,7 +693,7 @@ test("getNetMirrorBaseUrl resolves via check.php, caches in kvStore, coalesces c
         },
       },
     };
-    assert.equal(await getNetMirrorBaseUrl(ctx), "https://net89.cc");
+    assert.equal(await getNetMirrorBaseUrl(ctx), "https://net90.cc");
   }
 });
 
