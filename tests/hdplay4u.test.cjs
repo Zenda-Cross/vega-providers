@@ -242,3 +242,51 @@ test("hdplay4u resolves relative episode pages and exposes HLS audio and quality
     ],
   );
 });
+
+test("hdplay4u getStream unseals window.__PA_PLAY__.k and returns stream with referer", async () => {
+  const { getStream } = loadModule("providers/hdplay4u/stream.ts");
+  const k = {"v":2,"s":"9d4e4d2d5e307291","c":"e1c35024cfe02b7b351a27bcf02868e4062655972844f7173f52b602b3b915c7","m":150000,"b":"ZXVuxRz1GbtGNeY72MuW/9AJhnQgHFGYUzipyeNFS+3x8maqPgEFZf4TaMuj63KFXuM7pNWUIao5pekF5bynPzF1jwr4Pijhu+Dv/soYLLU+6ATPvLD2bpt4C75NqVAx7syZaF1bTeAE23bo5OPN5xhcSB5t5lZzANuFCyr7RxJWADT4q+jJx4/GhmXZNG6qTeD2kUELYnILsgQ5IC1guYgmG5xOLQm7Sn0/GENZ+ZEMtjNljtD++415RORnBChoiXUdcINH975ZQrklzkN8a6KotL3X7jHKIFdy6wAOUnA9H/g6SxplYO3cXkNvM0wNT6oYEanEkdsyWw5jH28fydRIBdQMPs/6/ZJoZpe/BnvK9+sh1c+S9Sj3TA1BmhEBpbmzvbeSh3hqDF+9FWs/RzZsXiMRXDk33Gk+bBnhjexeDgst3po3+oTu4dOdCUa0eAAAA5muZTeB5U5z4HzEDx4XPUvhNuj/yK+BPSm+Ho2Bmqu0yBRKRZ0S4cfgckzKn8Ehw5KgUBColCmaLFb3qWmaJEOY27GGZUhUbHR32RVk1ZK/6BEafM6NGSU7pj9ekCJ5t1TyrYkcglt35vS/yCyjWngP4hS2u6TY8eX95UdtuoKZOcIF0ZXWjAxJuP7sULOCl1VH0zDJXWtH/RnXF2Z0pk1mZkly07Ns2bS0ddILZFLsr0yhOyRjLwMiSlYQcBgvBAie0Zj0K4vVS6h0R8/Yeh7Z9qiE8pRZMT5rPGn27L2+hWeSGgDhvdqBdWI6bv7fK/HLIE5TcEppfsfiW6B4BFj0fYoDI9RaKy2qhm/HieMOBfIpcjzLQfVeiwttYW0y2zjf5HaQ388U7nkVyZMQeGnoSf2WV6Ys9RIUdxmhXXGwt/29+vfUUDyROYglTBPJQ14+KcFx1XORGLsJOhF1owTYFQI4oKF0xYHT0enAHmBWxr8G1I4T5KX18x6pRYelEzD8ccHMw2YVbRxHZ7PeASgmkoFw8NZUbTqYMX2GtCsAgNhBdqnx/gXVlIm8Znc2uQBivV8l9zjCthDxfrc4LaGV1tr8l0gbpsKCeF/gxOOD/dECWZUpubvaVFsA1csQ65TqnJ5V7Z8ok1BVwIRjPyFy99shB1nxOmd+YU8RCn40+xm/QWtPwh6G6yRqWqz/g8XAhn3FPZxr8ppKUBozQ+EWl0QDZURS6CfK6cQ7/8+fS4VIGXC08OYqZOY1OiThvXz0HQPPobShrsvnuF+76REuQSLaoDmpNn5GpZlvk4YoDdlwB0LsJmzle8gt4xo01KHEGuL1f3FT0LQrpxxEwMIO4mKK3SSNLVA/DL68NyLJQpF1nc6dbElt+0yECWquRBsbhzyYb8hUhB7tf3Y0ApLKddFxLeXPRiO/PIvJ1i5y9bYJg9vhNatzgHXlV/hU3O31SBAYnW32PPLClS2rr3H/4G/uux0jVxrxhS5GMvLHiby5C9UnQ15gP6ZdjEzPxvL3UOoTZwIgLn4ZiQxkE0o8CgROt38T/jH7OrjhZT+EGKh2WUHhRrOfV9cSpguCYCIOCevouo/3XlTqIvKrqw/eYfmBs6sF7N/rY2cxD7bOkQOjDNLJ2D/YzqhLAAmw+A4WQClBXPb8Yvp6cN+ePSiUKhr/3us/q+/YTA6tVe9g6n8="};
+  const html = `<script>window.__PA_PLAY__ = ${JSON.stringify({
+    ok: true,
+    streams: [{ m3u8_url: "", thumbs_vtt_url: "" }],
+    item: { video_url: "" },
+    k,
+  })};</script>`;
+  const streams = await getStream({
+    link: "https://hdplay4u.net/watch/tt14309446",
+    providerContext: {
+      commonHeaders: {},
+      axios: { get: async () => ({ data: html }) },
+    },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(streams)), [
+    {
+      server: "HDPlay4u",
+      link: "https://zephyrine.top/range/AR_92K2mVnpWs9-sTZN3mvty-i4NfjYOZNU_GTlx6_524L7afCSmJOREYLpc4KO5CyMb1fFojpd43cYiAo9f8rs1Iqz1GPkx6dNVAi6-X9aFKPljzexU2KdsAGjOGg.html",
+      type: "m3u8",
+      headers: { Referer: "https://hdplay4u.net/" },
+    },
+  ]);
+});
+
+test("hdplay4u getStream honors an aborted signal before fetching", async () => {
+  const { getStream } = loadModule("providers/hdplay4u/stream.ts");
+  const controller = new AbortController();
+  controller.abort();
+  let fetched = false;
+  const streams = await getStream({
+    link: "https://hdplay4u.net/watch/tt14309446",
+    signal: controller.signal,
+    providerContext: {
+      commonHeaders: {},
+      axios: {
+        get: async () => {
+          fetched = true;
+          return { data: "" };
+        },
+      },
+    },
+  });
+  assert.equal(streams.length, 0);
+  assert.equal(fetched, false);
+});
