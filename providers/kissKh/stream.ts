@@ -1,4 +1,5 @@
 import { Stream, ProviderContext, TextTracks } from "../types";
+import { parseHlsDownloadOptions } from "../hlsDownloadOptions";
 import { getBaseUrl } from "../getBaseUrl";
 import { generateKisskhKey, getKisskhConfig } from "./keyGenerator";
 
@@ -122,41 +123,40 @@ export const getStream = async function ({
           });
           const playlistText =
             typeof playlistRes.data === "string" ? playlistRes.data : "";
-          if (playlistText.includes("#EXT-X-STREAM-INF:")) {
-            const lines = playlistText.split("\n");
-            for (let i = 0; i < lines.length; i++) {
-              if (lines[i].startsWith("#EXT-X-STREAM-INF:")) {
-                const resMatch = lines[i].match(/RESOLUTION=\d+x(\d+)/i);
-                const varQuality = resMatch ? resMatch[1] : "auto";
-                const nextLine = lines[i + 1]?.trim();
-                if (nextLine && !nextLine.startsWith("#")) {
-                  let varUrl = nextLine;
-                  if (!varUrl.startsWith("http")) {
-                    try {
-                      varUrl = new URL(nextLine, videoUrl).href;
-                    } catch {
-                      const base = videoUrl.substring(
-                        0,
-                        videoUrl.lastIndexOf("/") + 1
-                      );
-                      varUrl = base + nextLine;
-                    }
-                  }
-                  streamLinks.push({
-                    server: `KissKH (${varQuality}p)`,
-                    link: varUrl,
-                    type: "m3u8",
-                    quality: varQuality,
-                    subtitles,
-                    headers: {
-                      Referer: `${baseUrl}/`,
-                      Origin: baseUrl,
-                    },
-                  });
-                  variantsFound = true;
-                }
-              }
+          const { downloadOptions, variants } = parseHlsDownloadOptions(
+            playlistText,
+            videoUrl
+          );
+          if (variants.length > 0) {
+            if (downloadOptions.length > 1) {
+              streamLinks.push({
+                server: "KissKH (Auto)",
+                link: videoUrl,
+                type: "m3u8",
+                quality: "auto",
+                subtitles,
+                headers: {
+                  Referer: `${baseUrl}/`,
+                  Origin: baseUrl,
+                },
+                downloadOptions,
+              });
             }
+            for (const variant of variants) {
+              const varQuality = variant.quality.replace(/p$/i, "") || "auto";
+              streamLinks.push({
+                server: `KissKH (${varQuality}p)`,
+                link: variant.url,
+                type: "m3u8",
+                quality: varQuality,
+                subtitles,
+                headers: {
+                  Referer: `${baseUrl}/`,
+                  Origin: baseUrl,
+                },
+              });
+            }
+            variantsFound = true;
           }
         } catch {}
       }

@@ -256,6 +256,9 @@ export async function zcloudExtractor(
           break;
 
         case link?.includes("hubcloud") || link?.includes("/?id="):
+          if (/\/drive\/zd\//i.test(link) || /\btbox\b/i.test(itm.text())) {
+            break;
+          }
           try {
             const newLinkRes = await fetch(link, {
               method: "HEAD",
@@ -266,6 +269,7 @@ export async function zcloudExtractor(
 
             // Check if response is a redirect (301, 302, etc.)
             let newLink = link;
+            let lastContentType = newLinkRes.headers.get("content-type") || "";
             if (newLinkRes.status >= 300 && newLinkRes.status < 400) {
               newLink = newLinkRes.headers.get("location") || link;
             } else if (newLinkRes.url && newLinkRes.url !== link) {
@@ -275,35 +279,42 @@ export async function zcloudExtractor(
               newLink = newLinkRes.headers.get("location") || link;
             }
             if (newLink.includes("googleusercontent")) {
-              newLink = newLink.split("?link=")[1];
-            } else {
+              newLink = newLink.split("?link=")[1] || newLink;
+            } else if (newLink !== link || !/text\/html/i.test(lastContentType)) {
               const newLinkRes2 = await fetch(newLink, {
                 method: "HEAD",
                 headers: serverHeaders,
                 signal,
                 redirect: "manual",
               });
+              lastContentType = newLinkRes2.headers.get("content-type") || "";
 
               // Check if response is a redirect
               if (newLinkRes2.status >= 300 && newLinkRes2.status < 400) {
-                newLink =
-                  newLinkRes2.headers.get("location")?.split("?link=")[1] ||
-                  newLink;
+                const loc2 = newLinkRes2.headers.get("location");
+                newLink = loc2?.includes("?link=") ? loc2.split("?link=")[1] : (loc2 || newLink);
               } else if (newLinkRes2.url && newLinkRes2.url !== newLink) {
                 // Fallback: URL changed due to redirect
                 newLink = newLinkRes2.url.split("?link=")[1] || newLinkRes2.url;
               } else {
-                newLink =
-                  newLinkRes2.headers.get("location")?.split("?link=")[1] ||
-                  newLink;
+                const loc2 = newLinkRes2.headers.get("location");
+                newLink = loc2?.includes("?link=") ? loc2.split("?link=")[1] : (loc2 || newLink);
               }
             }
 
-            streamLinks.push({
-              server: "hubcloud",
-              link: newLink,
-              type: "mkv",
-            });
+            if (
+              newLink &&
+              newLink !== link &&
+              /^https?:\/\//i.test(newLink) &&
+              !/\/drive\/(?:zd\/)?/i.test(newLink) &&
+              !/text\/html/i.test(lastContentType)
+            ) {
+              streamLinks.push({
+                server: "hubcloud",
+                link: newLink,
+                type: "mkv",
+              });
+            }
           } catch (error) {
             console.log("zcloudExtractor error in zcloud link: ", error);
           }

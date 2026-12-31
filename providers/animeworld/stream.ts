@@ -1,5 +1,6 @@
 // getStream.ts
 import { Stream, ProviderContext } from "../types";
+import { attachHlsDownloadOptions } from "../hlsDownloadOptions";
 import { abyssExtractor } from "../extractors/abbasy";
 import { zypterExtractor } from "../extractors/zypter";
 
@@ -107,26 +108,31 @@ export const getStream = async function ({
   const { axios, cheerio, commonHeaders: headers } = providerContext;
   const signal = new AbortController().signal;
 
-  // ✅ Handle BOTH series episodes AND movie pages — they share the same player layout
-  if (
-    url.includes("/episode/") ||
-    url.includes("/movies/") ||
-    url.includes("/movie/")
-  ) {
-    return getEpisodeStreams({ url, providerContext });
-  }
+  const resolveRawStreams = async (): Promise<Stream[]> => {
+    // Handle BOTH series episodes AND movie pages — they share the same player layout
+    if (
+      url.includes("/episode/") ||
+      url.includes("/movies/") ||
+      url.includes("/movie/")
+    ) {
+      return getEpisodeStreams({ url, providerContext });
+    }
 
-  if (url.includes("zephyrix.org") || url.includes("zephyr")) {
+    if (url.includes("zephyrix.org") || url.includes("zephyr")) {
+      return zypterExtractor(url, signal, axios, cheerio, headers, providerContext);
+    }
+
+    if (
+      url.includes("dub-player") ||
+      url.includes("abyssplayer") ||
+      url.includes("watchanimeworld.one/dub-player")
+    ) {
+      return abyssExtractor(url, signal, axios, cheerio, headers, providerContext);
+    }
+
     return zypterExtractor(url, signal, axios, cheerio, headers, providerContext);
-  }
+  };
 
-  if (
-    url.includes("dub-player") ||
-    url.includes("abyssplayer") ||
-    url.includes("watchanimeworld.one/dub-player")
-  ) {
-    return abyssExtractor(url, signal, axios, cheerio, headers, providerContext);
-  }
-
-  return zypterExtractor(url, signal, axios, cheerio, headers, providerContext);
+  const streams = await resolveRawStreams();
+  return attachHlsDownloadOptions(streams, axios, signal);
 };

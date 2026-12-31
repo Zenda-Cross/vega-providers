@@ -88,7 +88,7 @@ async function fetchPosts({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   try {
-    const baseUrl = await getBaseUrl("kmmovies");
+    const baseUrl = (await getBaseUrl("kmmovies")).replace(/\/+$/, "");
     console.log("KM Movies baseUrl:", baseUrl);
     let url: string;
 

@@ -15,6 +15,147 @@ function isHubCloudHost(hostname: string): boolean {
   return /^(?:[^.]+\.)?hubcloud\.[a-z0-9-]+$/i.test(lower);
 }
 
+function isTboxLink(url: string, label: string = ""): boolean {
+  return /\/drive\/zd\//i.test(url) || /\btbox\b/i.test(label);
+}
+
+function isHubCloudLandingUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (!isHubCloudHost(parsed.hostname)) return false;
+    return (
+      /^\/(?:drive|box)(?:\/|$)/i.test(parsed.pathname) ||
+      parsed.searchParams.has("id")
+    );
+  } catch {
+    return true;
+  }
+}
+
+function unwrapQueryLink(url: string): string {
+  const idx = url.indexOf("?link=");
+  if (idx === -1) return url;
+  let inner = url.slice(idx + 6);
+  if (/^https?%3A/i.test(inner)) {
+    try {
+      inner = decodeURIComponent(inner);
+    } catch {}
+  }
+  return /^https?:\/\//i.test(inner) ? inner : url;
+}
+
+function isHtmlResponse(headers: any, data?: unknown): boolean {
+  if (headers) {
+    const ct =
+      typeof headers.get === "function"
+        ? headers.get("content-type")
+        : headers["content-type"] || headers["Content-Type"];
+    if (
+      typeof ct === "string" &&
+      /text\/html|application\/xhtml\+xml/i.test(ct)
+    ) {
+      return true;
+    }
+  }
+  return (
+    typeof data === "string" && /^\s*(?:<!doctype|<html)\b/i.test(data)
+  );
+}
+
+function isValidDirectGdriveUrl(
+  candidate: string,
+  originalLink: string,
+): boolean {
+  if (!candidate || candidate === originalLink) return false;
+  if (!/^https?:\/\//i.test(candidate)) return false;
+  if (isTboxLink(candidate)) return false;
+  if (isHubCloudLandingUrl(candidate)) return false;
+  return true;
+}
+
+async function resolveGdriveRedirect(
+  link: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  axios: any,
+): Promise<string | null> {
+  const probeHeaders = { ...headers, Range: "bytes=0-0" };
+  let cur = link;
+  let sawHtml = false;
+  let lastRedirectedUrl = "";
+
+  try {
+    for (let hop = 0; hop < 3; hop++) {
+      const res = await axios.get(cur, {
+        headers: probeHeaders,
+        signal,
+        maxRedirects: 0,
+        validateStatus: (s: number) => s >= 200 && s < 400,
+      });
+      const location = res?.headers?.location || res?.headers?.Location;
+      if (res?.status >= 300 && res?.status < 400 && location) {
+        cur = new URL(String(location), cur).href;
+        lastRedirectedUrl = cur;
+        if (cur.includes("googleusercontent")) {
+          const unwrapped = unwrapQueryLink(cur);
+          return isValidDirectGdriveUrl(unwrapped, link) ? unwrapped : null;
+        }
+        continue;
+      }
+
+      if (isHtmlResponse(res?.headers, res?.data)) {
+        sawHtml = true;
+        return null;
+      }
+
+      const responseUrl =
+        res?.request?.res?.responseUrl || res?.request?.responseURL;
+      const finalUrl =
+        typeof responseUrl === "string" && responseUrl ? responseUrl : cur;
+      const unwrapped = unwrapQueryLink(finalUrl);
+      if (isValidDirectGdriveUrl(unwrapped, link)) {
+        return unwrapped;
+      }
+      break;
+    }
+  } catch (err: any) {
+    if (isHtmlResponse(err?.response?.headers, err?.response?.data)) {
+      sawHtml = true;
+    }
+  }
+
+  if (sawHtml) return null;
+
+  if (lastRedirectedUrl) {
+    const unwrapped = unwrapQueryLink(lastRedirectedUrl);
+    if (isValidDirectGdriveUrl(unwrapped, link)) {
+      return unwrapped;
+    }
+  }
+
+  try {
+    if (typeof fetch !== "undefined") {
+      const fRes = await fetch(link, {
+        headers: probeHeaders,
+        signal,
+        redirect: "follow",
+      });
+      try {
+        fRes.body?.cancel?.();
+      } catch {}
+      if (!fRes.ok || isHtmlResponse(fRes.headers)) {
+        return null;
+      }
+      const unwrapped = unwrapQueryLink(fRes.url || "");
+      if (isValidDirectGdriveUrl(unwrapped, link)) {
+        return unwrapped;
+      }
+    }
+  } catch {}
+
+  return null;
+}
+
 async function fetchUrlWithWaf(
   targetUrl: string,
   headers: Record<string, string>,
@@ -320,63 +461,29 @@ export async function hubcloudExtractor(
           break;
 
         case link?.includes("hubcloud") || link?.includes("/?id="):
+          if (isTboxLink(link, itm.text())) {
+            console.log("hubcloudExtractor: skipping TBOX archive page:", link);
+            break;
+          }
           try {
-            let newLink = link;
-
-            // 1. Try fetch with redirect: "follow" (ideal for mobile WebWorkers)
-            try {
-              if (typeof fetch !== "undefined") {
-                const fRes = await fetch(link, {
-                  headers,
-                  signal,
-                  redirect: "follow",
-                });
-                if (fRes.url && fRes.url.includes("googleusercontent")) {
-                  newLink = fRes.url.split("?link=")[1] || fRes.url;
-                } else if (fRes.url && fRes.url !== link) {
-                  newLink = fRes.url;
-                }
-              }
-            } catch { }
-
-            // 2. Fallback to axios with maxRedirects: 0 (for Node/desktop)
-            if (!newLink.includes("googleusercontent")) {
-              try {
-                const res1 = await axios.get(newLink, {
-                  headers,
-                  signal,
-                  maxRedirects: 0,
-                  validateStatus: (s: number) => s >= 200 && s < 400,
-                });
-                if (res1.headers?.["location"]) {
-                  newLink = res1.headers["location"];
-                }
-                if (newLink.includes("googleusercontent")) {
-                  newLink = newLink.split("?link=")[1] || newLink;
-                } else if (newLink.includes("http")) {
-                  const res2 = await axios.get(newLink, {
-                    headers,
-                    signal,
-                    maxRedirects: 0,
-                    validateStatus: (s: number) => s >= 200 && s < 400,
-                  });
-                  if (res2.headers?.["location"]) {
-                    const loc2 = res2.headers["location"];
-                    newLink = loc2.includes("?link=") ? loc2.split("?link=")[1] : loc2;
-                  }
-                }
-              } catch { }
+            const newLink = await resolveGdriveRedirect(
+              link,
+              headers,
+              signal,
+              axios,
+            );
+            if (newLink) {
+              streamLinks.push({
+                server: "GDrive (download only)",
+                link: newLink,
+                type: "mkv",
+              });
+            } else {
+              console.log(
+                "hubcloudExtractor: skipping unresolved/HTML GDrive link:",
+                link,
+              );
             }
-
-            if (newLink.includes("?link=")) {
-              newLink = newLink.split("?link=")[1] || newLink;
-            }
-
-            streamLinks.push({
-              server: "GDrive (download only)",
-              link: newLink,
-              type: "mkv",
-            });
           } catch (error) {
             console.log("hubcloudExtractor error in hubcloud link: ", error);
           }

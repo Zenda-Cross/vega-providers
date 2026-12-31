@@ -31,15 +31,22 @@ export const getEpisodes = async function ({
     const episodes: EpisodeLink[] = [];
 
     let epCount = 1;
-    $("a.dl-btn").each((_, el) => {
-      const href = $(el).attr("href");
-      if (href) {
-        episodes.push({
-          title: `Episode ${epCount}`,
-          link: href,
-        });
-        epCount++;
-      }
+    $("a.dl-btn, a.epx-btn").each((_, el) => {
+      const anchor = $(el);
+      const href = anchor.attr("href")?.trim();
+      if (!href) return;
+      const cardText = anchor
+        .closest(".epx-card")
+        .text()
+        .replace(/\s+/g, " ")
+        .trim();
+      const epMatch = cardText.match(/\bEP\s*0*(\d+)\b/i);
+      const epNumber = epMatch ? Number(epMatch[1]) : epCount;
+      episodes.push({
+        title: `Episode ${epNumber}`,
+        link: href,
+      });
+      epCount++;
     });
 
     const quickDownload = await providerContext.kvStore?.get<boolean>("kmMovies_quickDownload");

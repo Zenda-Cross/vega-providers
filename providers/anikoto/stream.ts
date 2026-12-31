@@ -1,4 +1,5 @@
 import { ProviderContext, SkipInterval, Stream, TextTracks } from "../types";
+import { parseHlsDownloadOptions } from "../hlsDownloadOptions";
 import { throwProviderError } from "../providerErrors";
 
 const BASE_URL = "https://anikototv.bz";
@@ -586,43 +587,37 @@ export const getStream = async function ({
                     "User-Agent": defaultHeaders["User-Agent"],
                   };
 
-                  addStream({
+                  const kiwiStream: Stream = {
                     server: `${task.serverName} (${audioLabel})`,
                     link: decoded,
                     type: "m3u8",
                     quality: "auto",
                     headers: kiwiHeaders,
                     skip: skipIntervals,
-                  });
+                  };
+                  addStream(kiwiStream);
 
                   try {
                     const m3u8Res = await axios.get(decoded, {
                       headers: kiwiHeaders,
                       timeout: 6000,
                     });
-                    const lines: string[] = m3u8Res.data.split("\n");
-                    const baseUrl = decoded.substring(0, decoded.lastIndexOf("/") + 1);
-
-                    for (let i = 0; i < lines.length; i++) {
-                      const line = lines[i].trim();
-                      if (line.startsWith("#EXT-X-STREAM-INF")) {
-                        const resMatch = line.match(/RESOLUTION=\d+x(\d+)/);
-                        const quality = resMatch ? `${resMatch[1]}p` : "unknown";
-                        const nextLine = lines[i + 1]?.trim();
-                        if (nextLine && !nextLine.startsWith("#")) {
-                          const streamUrl = nextLine.startsWith("http")
-                            ? nextLine
-                            : baseUrl + nextLine;
-                          addStream({
-                            server: `${task.serverName} (${audioLabel}) ${quality}`,
-                            link: streamUrl,
-                            type: "m3u8",
-                            quality,
-                            headers: kiwiHeaders,
-                            skip: skipIntervals,
-                          });
-                        }
-                      }
+                    const m3u8Text =
+                      typeof m3u8Res.data === "string" ? m3u8Res.data : "";
+                    const { downloadOptions, variants } =
+                      parseHlsDownloadOptions(m3u8Text, decoded);
+                    if (downloadOptions.length > 1) {
+                      kiwiStream.downloadOptions = downloadOptions;
+                    }
+                    for (const variant of variants) {
+                      addStream({
+                        server: `${task.serverName} (${audioLabel}) ${variant.quality}`,
+                        link: variant.url,
+                        type: "m3u8",
+                        quality: variant.quality,
+                        headers: kiwiHeaders,
+                        skip: skipIntervals,
+                      });
                     }
                   } catch {
                     // master already added
@@ -780,7 +775,7 @@ export const getStream = async function ({
                   }));
 
                 // Add Master stream
-                addStream({
+                const masterStream: Stream = {
                   server: `${task.serverName} (${audioLabel})`,
                   link: masterUrl,
                   type: "m3u8",
@@ -788,38 +783,32 @@ export const getStream = async function ({
                   subtitles: subtitles.length > 0 ? subtitles : undefined,
                   headers: streamHeaders,
                   skip: skipIntervals,
-                });
+                };
+                addStream(masterStream);
 
-                // Parse master m3u8 for resolution sub-streams
+                // Parse master m3u8 for downloadOptions and resolution sub-streams
                 try {
                   const m3u8Res = await axios.get(masterUrl, {
                     headers: streamHeaders,
                     timeout: 6000,
                   });
-                  const lines: string[] = m3u8Res.data.split("\n");
-                  const baseUrl = masterUrl.substring(0, masterUrl.lastIndexOf("/") + 1);
-
-                  for (let i = 0; i < lines.length; i++) {
-                    const line = lines[i].trim();
-                    if (line.startsWith("#EXT-X-STREAM-INF")) {
-                      const resMatch = line.match(/RESOLUTION=\d+x(\d+)/);
-                      const quality = resMatch ? `${resMatch[1]}p` : "unknown";
-                      const nextLine = lines[i + 1]?.trim();
-                      if (nextLine && !nextLine.startsWith("#")) {
-                        const streamUrl = nextLine.startsWith("http")
-                          ? nextLine
-                          : baseUrl + nextLine;
-                        addStream({
-                          server: `${task.serverName} (${audioLabel}) ${quality}`,
-                          link: streamUrl,
-                          type: "m3u8",
-                          quality,
-                          subtitles: subtitles.length > 0 ? subtitles : undefined,
-                          headers: streamHeaders,
-                          skip: skipIntervals,
-                        });
-                      }
-                    }
+                  const m3u8Text =
+                    typeof m3u8Res.data === "string" ? m3u8Res.data : "";
+                  const { downloadOptions, variants } =
+                    parseHlsDownloadOptions(m3u8Text, masterUrl);
+                  if (downloadOptions.length > 1) {
+                    masterStream.downloadOptions = downloadOptions;
+                  }
+                  for (const variant of variants) {
+                    addStream({
+                      server: `${task.serverName} (${audioLabel}) ${variant.quality}`,
+                      link: variant.url,
+                      type: "m3u8",
+                      quality: variant.quality,
+                      subtitles: subtitles.length > 0 ? subtitles : undefined,
+                      headers: streamHeaders,
+                      skip: skipIntervals,
+                    });
                   }
                 } catch {
                   // Master stream already added

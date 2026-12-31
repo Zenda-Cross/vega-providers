@@ -1,4 +1,5 @@
 import { Stream, ProviderContext } from "../types";
+import { attachHlsDownloadOptions } from "../hlsDownloadOptions";
 import { videoDetail } from "./page";
 
 const ENDPOINT_URL = "https://d3sgzbosmwirao.cloudfront.net/";
@@ -93,7 +94,7 @@ export const getStream = async function ({
     }
   }
 
-  return streamLinks;
+  return attachHlsDownloadOptions(streamLinks, axios);
 };
 
 // ===============================

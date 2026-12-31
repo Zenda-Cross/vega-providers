@@ -1,4 +1,5 @@
 import { ProviderContext, Stream, TextTracks } from "../types";
+import { parseHlsDownloadOptions } from "../hlsDownloadOptions";
 import { KAA_HEADERS as defaultHeaders, resolveKaaBaseUrl } from "./baseUrl";
 
 function fixUrl(rawUrl: string, baseUrl: string): string {
@@ -152,40 +153,42 @@ export const getStream = async function ({
         }
 
         if (manifestUrl.includes(".m3u8")) {
-          // Add Auto master stream
-          streams.push({
+          const autoStream: Stream = {
             server: `${srv.name} (Auto)`,
             link: manifestUrl,
             type: "m3u8",
             quality: "auto",
             subtitles: subtitles.length > 0 ? subtitles : undefined,
             headers: hlsHeaders,
-          });
+          };
+          streams.push(autoStream);
 
-          // Try fetching master m3u8 to extract sub-streams
+          // Try fetching master m3u8 to populate downloadOptions and sub-streams
           try {
-            const m3u8Res = await axios.get(manifestUrl, { headers: hlsHeaders });
-            const lines = m3u8Res.data.split("\n");
-            const baseUrl = manifestUrl.substring(0, manifestUrl.lastIndexOf("/") + 1);
-
-            for (let i = 0; i < lines.length; i++) {
-              const line = lines[i].trim();
-              if (line.startsWith("#EXT-X-STREAM-INF")) {
-                const resMatch = line.match(/RESOLUTION=\d+x(\d+)/);
-                const quality = resMatch ? `${resMatch[1]}p` : "unknown";
-                const nextLine = lines[i + 1]?.trim();
-                if (nextLine && !nextLine.startsWith("#")) {
-                  const streamUrl = nextLine.startsWith("http") ? nextLine : baseUrl + nextLine;
-                  streams.push({
-                    server: `${srv.name} (${quality})`,
-                    link: streamUrl,
-                    type: "m3u8",
-                    quality,
-                    subtitles: subtitles.length > 0 ? subtitles : undefined,
-                    headers: hlsHeaders,
-                  });
-                }
-              }
+            const m3u8Res = await axios.get(manifestUrl, {
+              headers: hlsHeaders,
+              signal,
+            });
+            const m3u8Text =
+              typeof m3u8Res.data === "string"
+                ? m3u8Res.data
+                : String(m3u8Res.data || "");
+            const { downloadOptions, variants } = parseHlsDownloadOptions(
+              m3u8Text,
+              manifestUrl
+            );
+            if (downloadOptions.length > 1) {
+              autoStream.downloadOptions = downloadOptions;
+            }
+            for (const variant of variants) {
+              streams.push({
+                server: `${srv.name} (${variant.quality})`,
+                link: variant.url,
+                type: "m3u8",
+                quality: variant.quality,
+                subtitles: subtitles.length > 0 ? subtitles : undefined,
+                headers: hlsHeaders,
+              });
             }
           } catch {
             // Master stream is already present in streams list

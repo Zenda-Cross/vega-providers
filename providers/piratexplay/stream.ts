@@ -1,4 +1,5 @@
 import { ProviderContext, Stream, TextTracks } from "../types";
+import { attachHlsDownloadOptions } from "../hlsDownloadOptions";
 
 const BASE_URL = "https://piratexplay.cc";
 const M3U8_REGEX = /https?:\/\/[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*/gi;
@@ -664,5 +665,5 @@ export const getStream = async function ({
     }
   }
 
-  return streams;
+  return attachHlsDownloadOptions(streams, providerContext.axios, signal);
 };

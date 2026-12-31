@@ -89,6 +89,11 @@ export const getStream = async function ({ link, type, signal, providerContext, 
 - Refresh expiring URLs/cookies during `getStream`; never log DRM keys or license tokens.
 - Requires a DRM-capable Vega mobile build. Inline ClearKey DASH targets Android / Android TV; do not assume support in older apps, iOS, casting, or offline downloads.
 
+### Download options (`stream.ts`)
+- Import `DownloadOption`, `DownloadTrack`, and `DownloadByteRange` from `../types` and return optional `downloadOptions` alongside `link` and `type` (which remain the playback source and legacy fallback for older app versions).
+- Read [docs/download-options.md](docs/download-options.md) for HLS (`link`, `variantLink`, `audioLink`) and clear DASH/CMAF (`tracks`, optional `initRange`/`range`) examples.
+- Keep each option's `id` stable across signed URL refreshes. Omit `downloadOptions` to keep automatic selection; returning a single option skips the picker automatically.
+
 ### `episodes.ts` (Optional)
 Export `getEpisodes`.
 ```ts

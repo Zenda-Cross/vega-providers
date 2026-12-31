@@ -20,8 +20,8 @@ export const getSettingsSchema = async function ({
       type: "text",
       label: "Custom Mirror Domain",
       description:
-        "Optional: Custom NetMirror mirror domain (leave blank to auto-detect; fallback: https://net89.cc)",
-      placeholder: "https://net89.cc",
+        "Optional: Custom NetMirror mirror domain (leave blank to auto-detect; fallback: https://net90.cc)",
+      placeholder: "https://net90.cc",
       defaultValue: "",
     },
   ];

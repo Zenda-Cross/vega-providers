@@ -7,11 +7,12 @@ import {
   Stream,
   TextTracks,
 } from "./types";
+import { attachHlsDownloadOptions } from "./hlsDownloadOptions";
 import { toValidEpisode, toValidSeason } from "./tracking";
 
 export type NetMirrorOtt = "" | "pv" | "hs";
 
-export const DEFAULT_NETMIRROR_BASE_URL = "https://net89.cc";
+export const DEFAULT_NETMIRROR_BASE_URL = "https://net90.cc";
 
 const NETMIRROR_DISCOVERY_DOMAINS = [
   "https://mobiledetects.com",
@@ -92,6 +93,25 @@ const parseJsonBody = <T = any>(data: unknown): T | null => {
   return null;
 };
 
+// Discovery can return a connection-check page instead of a mobile API URL.
+const resolveDiscoveryOrigin = async (
+  url: string,
+  providerContext: ProviderContext
+): Promise<string | undefined> => {
+  const target = new URL(url);
+  if (target.pathname !== "/check.php") return extractOrigin(url);
+  if (!/^https:\/\/net\d+\.cc$/.test(target.origin)) return;
+
+  const { data } = await providerContext.axios.get(target.href, {
+    headers: providerContext.commonHeaders,
+    timeout: 3500,
+    responseType: "text",
+  });
+  if (typeof data !== "string") return;
+  const match = data.match(/\bCHECK_URL\s*=\s*["'](https:\/\/net\d+\.cc)\/block-check\.php["']/);
+  return match?.[1];
+};
+
 let resolvedBaseUrlCache: { baseUrl: string; ts: number } | null = null;
 let inFlightBaseUrl: Promise<string> | null = null;
 
@@ -146,6 +166,7 @@ export const getNetMirrorBaseUrl = async (
         const cachedOrigin = extractOrigin(cached?.baseUrl);
         if (
           cachedOrigin &&
+          cachedOrigin !== "https://net9000.cc" &&
           typeof cached?.ts === "number" &&
           now - cached.ts < BASE_URL_CACHE_TTL_MS
         ) {
@@ -173,7 +194,7 @@ export const getNetMirrorBaseUrl = async (
             const body = parseJsonBody<{ token_hash?: string }>(res?.data);
             if (body?.token_hash) {
               const decodedUrl = decodeBase64Utf8(body.token_hash);
-              const origin = extractOrigin(decodedUrl);
+              const origin = await resolveDiscoveryOrigin(decodedUrl, providerContext);
               if (origin) {
                 await cacheResolvedBaseUrl(providerContext, origin);
                 return origin;
@@ -2235,6 +2256,7 @@ export const netMirrorGetStream = async ({
   const serverName =
     prefix === "hs" ? "Disney+" : prefix === "pv" ? "Prime Video" : "Netflix";
   const streamLinks: Stream[] = [];
+  const preloadedPlaylists = new Map<string, string>();
   let cookies = "";
 
   try {
@@ -2385,6 +2407,8 @@ export const netMirrorGetStream = async ({
           const content = typeof checkRes.data === "string" ? checkRes.data : "";
           if (content.includes("220884") || content.includes("Only Valid Users Allowed")) {
             hadAbuseVideo = true;
+          } else if (content.includes("#EXT-X-STREAM-INF")) {
+            preloadedPlaylists.set(testUrl, content);
           }
         } catch {}
       }
@@ -2580,6 +2604,9 @@ export const netMirrorGetStream = async ({
   }
 
   // 5. Sort streams: download-optimized if isDownload; otherwise quality descending
+  await attachHlsDownloadOptions(cleanStreamLinks, axios, signal, {
+    preloaded: preloadedPlaylists,
+  });
   cleanStreamLinks.sort((a, b) => {
     if (isDownload) {
       if (a.type === "mp4" && b.type !== "mp4") return -1;
