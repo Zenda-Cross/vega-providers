@@ -11,6 +11,9 @@ permissions:
 jobs:
   check-urls:
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+      sha: ${{ steps.commit.outputs.sha }}
 
     steps:
       - name: Checkout repository
@@ -52,6 +55,7 @@ jobs:
           git commit -m "Update provider URLs [skip ci]"
           git push
           echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Send Discord notification
         if: steps.commit.outputs.changed == 'true' && hashFiles('updated_providers.txt') != ''
@@ -87,3 +91,12 @@ jobs:
             -H "Content-Type: application/json" \
             -d @discord-message.json \
             "$DISCORD_WEBHOOK"
+
+  rebuild-nuvio:
+    needs: check-urls
+    if: needs.check-urls.outputs.changed == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-nuvio.yml
+    with:
+      ref: ${{ needs.check-urls.outputs.sha }}
