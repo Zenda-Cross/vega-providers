@@ -1,0 +1,57 @@
+name: Build Nuvio Bundles
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "providers/**"
+      - "manifest.json"
+      - "urls.json"
+      - "compatibility/nuvio/**"
+      - "scripts/build-nuvio.js"
+      - ".github/workflows/build-nuvio.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-nuvio:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Nuvio adapter bundles
+        run: npm run build:nuvio
+
+      - name: Run Nuvio adapter tests
+        run: node --test tests/nuvio-adapter.test.cjs
+
+      - name: Publish bundles to nuvio branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d)"
+          cp -r dist-nuvio/* "$WORK_DIR/"
+          cd "$WORK_DIR"
+          git init -b nuvio
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Publish Nuvio bundles from ${GITHUB_SHA::7}"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin nuvio

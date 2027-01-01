@@ -1,0 +1,37 @@
+{
+  "manifestId": "vega-nuvio-compat",
+  "manifestName": "Vega Providers (Nuvio Adapter)",
+  "manifestVersion": "1.0.0",
+  "skip": {
+    "liveTv": "Live TV channels are not TMDB movie/TV items",
+    "youtube": "General video search, not TMDB movie/TV catalog",
+    "internetArchive": "Public archive search, not TMDB movie/TV catalog",
+    "torrentio": "Stremio torrent addon (requires debrid/torrent client)",
+    "kartoons": "Requires interactive account login via WebView"
+  },
+  "overrides": {
+    "autoEmbed": {
+      "description": "Multi-server streams via Cinemeta IMDb lookup",
+      "formats": ["m3u8", "mp4"]
+    },
+    "4khdhub": {
+      "description": "High-quality MKV/MP4 HubCloud streams",
+      "contentLanguage": ["en", "hi"],
+      "formats": ["mkv", "mp4"]
+    },
+    "uhd": {
+      "description": "UHDMovies direct links (skips automatically if WAF triggers)",
+      "contentLanguage": ["en", "hi"],
+      "formats": ["mkv", "mp4"]
+    },
+    "mxplayer": {
+      "description": "Indian movies and shows with multi-audio HLS",
+      "contentLanguage": ["hi", "ta", "te", "en"],
+      "formats": ["m3u8"]
+    },
+    "kickAssAnime": {
+      "description": "Subbed and dubbed anime streams",
+      "formats": ["m3u8"]
+    }
+  }
+}

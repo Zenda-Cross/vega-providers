@@ -11,6 +11,8 @@
     "test:unit": "npm run build && node --test tests/internetArchive.test.cjs tests/internetArchive-links.test.cjs tests/extraflix.test.cjs tests/netMirror-verify.test.cjs",
     "test:provider": "node tests/test-provider.js",
     "build": "node build-bundled.js",
+    "build:nuvio": "node scripts/build-nuvio.js",
+    "build:all": "npm run build && npm run build:nuvio",
     "build:dev": "cross-env SKIP_MINIFY=true node build-bundled.js",
     "dev": "node dev-server.js",
     "dev:build": "npm run build && npm run dev",
