@@ -1,7 +1,7 @@
 {
   "manifestId": "vega-nuvio-compat",
   "manifestName": "Vega Providers (Nuvio Adapter)",
-  "manifestVersion": "1.0.0",
+  "manifestVersion": "1.1.0",
   "skip": {
     "liveTv": "Live TV channels are not TMDB movie/TV items",
     "youtube": "General video search, not TMDB movie/TV catalog",

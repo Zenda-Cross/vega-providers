@@ -15,6 +15,10 @@ export interface NuvioStream {
   title: string;
   url: string;
   quality?: string;
+  size?: string;
+  language?: string;
+  provider?: string;
+  type?: string;
   format?: string;
   headers?: Record<string, string>;
   subtitles?: NuvioSubtitle[];

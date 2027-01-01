@@ -131,9 +131,50 @@ test("streamMapper converts Vega streams, strips DRM, and deduplicates URLs", ()
   const deduped = deduplicateNuvioStreams(mapped);
   assert.equal(deduped.length, 1);
   assert.equal(deduped[0].quality, "1080p");
+  assert.equal(deduped[0].type, "m3u8");
+  assert.equal(deduped[0].provider, "TestProvider");
   assert.deepEqual(deduped[0].headers, { Referer: "https://example.com/" });
   assert.equal(deduped[0].subtitles[0].url, "https://cdn.example.com/en.vtt");
   assert.equal(deduped[0].subtitles[0].language, "en");
+});
+
+test("streamMapper extracts Nuvio badges, size, language, and type from release labels", () => {
+  const mapped = toNuvioStream(
+    {
+      server: "CF Worker",
+      link: "https://cdn.example.com/movie.mkv",
+      type: "mkv",
+      quality: "2160",
+      tag: "Direct",
+    },
+    "4kHDHub",
+    "Dune Part Two (2024) 2160p WEB-DL DV HDR10+ HEVC 10bit Atmos 5.1 Hindi English [12.4 GB]",
+  );
+
+  assert.equal(mapped.quality, "2160p");
+  assert.equal(mapped.size, "12.4 GB");
+  assert.equal(mapped.language, "Hindi, English");
+  assert.equal(mapped.type, "mkv");
+  assert.equal(mapped.provider, "4kHDHub");
+  for (const tag of ["CF Worker", "4K", "Direct", "DV", "HDR10+", "WEB-DL", "HEVC", "10bit", "Atmos", "5.1"]) {
+    assert.ok(mapped.name.includes(tag), `expected ${tag} in ${mapped.name}`);
+  }
+  assert.ok(!mapped.name.includes("• HDR10 •"), "should not duplicate HDR10 when HDR10+ is present");
+
+  const fromUrl = toNuvioStream(
+    {
+      server: "CF Worker",
+      link: "https://cdn.example.com/Fight%20Club%20(1999)%202160p%20BluRay%20HDR%2010bit%20HEVC%20Hindi%20DDP%205.1%20DTS-HD.mkv",
+      type: "mkv",
+    },
+    "4kHDHub",
+  );
+  assert.equal(fromUrl.quality, "2160p");
+  assert.equal(fromUrl.size, undefined);
+  assert.equal(fromUrl.language, "Hindi");
+  for (const tag of ["4K", "HDR", "BluRay", "HEVC", "10bit", "DTS-HD", "DD+", "5.1"]) {
+    assert.ok(fromUrl.name.includes(tag), `expected ${tag} in ${fromUrl.name}`);
+  }
 });
 
 test("adapter gracefully returns [] when a conditional WAF provider hits openWebView", async () => {
