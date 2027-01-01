@@ -20,6 +20,28 @@ Zenda-X providers
 ---
 
 
+## How to add in Nuvio
+1. Open Nuvio and go to **Settings > Content & Discovery > Plugins**.
+2. Tap **Add Repository** and paste this manifest URL:
+   ```text
+   https://raw.githubusercontent.com/Zenda-Cross/vega-providers/nuvio/manifest.json
+   ```
+3. Sync/enable the providers you want. Tap **Refresh** on the repository whenever you want to pull the latest updates.
+
+### Notes
+- The `nuvio` branch is auto-generated from `main` via GitHub Actions whenever providers, `manifest.json`, `urls.json`, or `compatibility/nuvio/` change (including automated URL rotation updates).
+- Includes enabled TMDB movie/TV providers (39 currently). Non-TMDB/utility and login-gated providers (`liveTv`, `youtube`, `internetArchive`, `torrentio`, `kartoons`) are skipped.
+- Nuvio has no WebView, so if a provider hits a live Cloudflare/WAF challenge it skips cleanly and returns no streams.
+- To build and test the Nuvio bundles locally:
+  ```bash
+  npm run build:nuvio
+  node --test tests/nuvio-adapter.test.cjs
+  ```
+
+
+---
+
+
 <!-- <a href="https://vega-app.in/donate">
   <img width="197" height="59" alt="Click to Add Provider" src="https://github.com/user-attachments/assets/4547c759-3561-4429-bd30-3ce7913a0a69" />
 </a> -->
