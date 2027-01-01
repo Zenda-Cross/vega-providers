@@ -181,3 +181,70 @@ test("hubcloudExtractor falls back to fetch when axios cannot expose redirect Lo
   assert.equal(streams[0].server, "GDrive (download only)");
   assert.equal(streams[0].link, directVideo);
 });
+
+test("HubCloud resolves its Buzz, SendCM and MGT mirrors through the host extractors", async () => {
+  const buzzPage = "https://fuckingfast.net/buzzfile";
+  const sendPage = "https://send.now/sendfile";
+  const transferPage = "https://transfer.it/t/transferFile";
+  const sendFile = "https://cdn.send.now/files/send.mkv";
+  const { initial, tokenPage } = makeInitialAndTokenPages(`
+    <a class="btn-secondary" href="${buzzPage}">Download [Buzz Server]</a>
+    <a class="btn-secondary" href="${sendPage}">Download [SendCM Server]</a>
+    <a class="btn-secondary" href="${transferPage}">Download [MGT Server]</a>
+    <a class="btn-secondary" href="${transferPage}">Duplicate MGT</a>
+  `);
+  const signal = new AbortController().signal;
+  const axios = async () => ({ data: initial });
+  axios.get = async (url, config) => {
+    if (url.includes("gamerxyt.com")) return { data: tokenPage };
+    assert.equal(config.headers.Cookie, undefined);
+    if (url === buzzPage) return { data: '<a class="download-btn" hx-get="/buzzfile/download">Download</a>' };
+    assert.equal(url, sendPage);
+    assert.equal(config.signal, signal);
+    return { data: `<a class="download-btn" href="/instructions">Instructions</a><a download href="${sendFile}">Download</a>` };
+  };
+  axios.head = async (url, config) => {
+    if (url === buzzPage + "/download") {
+      assert.equal(config.headers["HX-Request"], "true");
+      return { status: 200, headers: { "hx-redirect": "https://cdn.example/buzz.mkv" } };
+    }
+    assert.equal(config.headers.Referer, sendPage);
+    if (url === "https://send.now/instructions") {
+      return { status: 200, headers: { "content-type": "text/html" } };
+    }
+    assert.equal(url, sendFile);
+    return { status: 200, headers: { "content-type": "video/x-matroska" } };
+  };
+  const transferCalls = [];
+  axios.post = async (url, commands) => {
+    assert.equal(new URL(url).searchParams.get("x"), "transferFile");
+    transferCalls.push(commands[0].a);
+    return commands[0].a === "f"
+      ? { data: [{ f: [{ t: 0, h: "fileNode" }] }] }
+      : { data: [{ g: "https://cdn.example/transfer" }] };
+  };
+
+  const extract = loadHubcloud();
+  const streams = await extract("https://hubcloud.mov/box/file", signal, axios, cheerio, { Cookie: "hubcloud_session=sample" });
+  assert.deepEqual(Array.from(streams, ({ server, link, type }) => [server, link, type]), [
+    ["Buzzheavier", "https://cdn.example/buzz.mkv", "mkv"],
+    ["SendCM", sendFile, "mkv"],
+    ["Transfer.it", "https://cdn.example/transfer/video.mp4", "mkv"],
+  ]);
+  assert.deepEqual(transferCalls, ["f", "g"]);
+});
+
+test("HubCloud keeps its playable fallback when Buzz and SendCM require verification", async () => {
+  const { initial, tokenPage } = makeInitialAndTokenPages(`
+    <a class="btn-secondary" href="https://fuckingfast.net/buzzfile">Download [Buzz Server]</a>
+    <a class="btn-secondary" href="https://send.now/sendfile">Download [SendCM Server]</a>
+    <a class="btn-secondary" href="https://pixeldrain.dev/u/testfile">Download [PixelServer]</a>
+  `);
+  const axios = async () => ({ data: initial });
+  axios.get = async (url) => {
+    if (url.includes("gamerxyt.com")) return { data: tokenPage };
+    throw Object.assign(new Error("Verification required"), { response: { status: 403 } });
+  };
+  const streams = await loadHubcloud()("https://hubcloud.mov/box/file", new AbortController().signal, axios, cheerio, {});
+  assert.deepEqual(Array.from(streams, ({ server }) => server), ["Pixeldrain"]);
+});

@@ -1,6 +1,9 @@
 import { throwProviderError } from "../providerErrors";
-import { ProviderContext } from "../types";
+import { ProviderContext, Stream } from "../types";
+import { buzzheavierExtractor } from "./buzzheavier";
 import { gofileExtractor } from "./gofile";
+import { sendcmExtractor } from "./sendcm";
+import { transferitExtractor } from "./transferit";
 
 const HUBCLOUD_FALLBACK_HOSTS = [
   "hubcloud.mov",
@@ -346,7 +349,7 @@ export async function hubcloudExtractor(
     }
     console.log("hubcloudExtractor", link);
     // console.log("headers", headers);
-    const streamLinks: any[] = [];
+    const streamLinks: Stream[] = [];
     const openWebView = providerContext?.openWebView;
 
     const initialPage = await fetchInitialHubCloudPage(
@@ -428,12 +431,43 @@ export async function hubcloudExtractor(
     const $ = cheerio.load(vcloudText);
     // console.log("vcloudRes", $.text());
 
+    const pendingMirrors = new Map<string, Promise<Stream | null>>();
+    const userAgent = headers["User-Agent"] || headers["user-agent"];
+    const mirrorHeaders: Record<string, string> = userAgent ? { "User-Agent": userAgent } : {};
     const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary");
     for (const element of linkClass) {
       const itm = $(element);
       let link = itm.attr("href") || "";
+      let target: URL;
+      try {
+        target = new URL(link);
+      } catch {
+        continue;
+      }
+      if (!/^https?:$/.test(target.protocol) || pendingMirrors.has(target.href)) continue;
+      const host = target.hostname;
 
       switch (true) {
+        case /^(?:www\.)?(?:bzzhr\.co|buzzheavier\.[a-z0-9-]+|fuckingfast\.net)$/i.test(host):
+          pendingMirrors.set(target.href, buzzheavierExtractor(target.href, axios, {
+            cheerio,
+            commonHeaders: mirrorHeaders,
+          }));
+          break;
+
+        case /^(?:www\.)?send\.(?:cm|now)$/i.test(host):
+          pendingMirrors.set(target.href, sendcmExtractor(target.href, axios, cheerio, mirrorHeaders, signal));
+          break;
+
+        case /^(?:www\.)?transfer\.it$/i.test(host): {
+          const transferId = target.pathname.match(/^\/t\/([a-zA-Z0-9_-]+)\/?$/)?.[1];
+          if (transferId) {
+            pendingMirrors.set(target.href, transferitExtractor(transferId, axios, userAgent)
+              .then((url) => url ? { server: "Transfer.it", link: url, type: "mkv" } : null));
+          }
+          break;
+        }
+
         case link?.includes("pixeld"):
           console.log("Pixeldrain link found:", link);
           if (!link?.includes("api")) {
@@ -522,6 +556,12 @@ export async function hubcloudExtractor(
             streamLinks.push({ server: serverName, link: link, type: "mkv" });
           }
           break;
+      }
+    }
+
+    for (const stream of await Promise.all(pendingMirrors.values())) {
+      if (stream && !streamLinks.some(({ link }) => link === stream.link)) {
+        streamLinks.push(stream);
       }
     }
 

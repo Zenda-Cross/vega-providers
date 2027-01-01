@@ -5,7 +5,7 @@ import {ProviderContext, Stream} from '../types';
 export async function buzzheavierExtractor(
   link: string,
   axios: AxiosInstance,
-  ctx: ProviderContext,
+  ctx: Pick<ProviderContext, 'cheerio' | 'commonHeaders'>,
 ): Promise<Stream | null> {
   try {
     const pageUrl = new URL(link);
