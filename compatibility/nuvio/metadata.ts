@@ -1,12 +1,17 @@
 import { ProviderContext } from "../../providers/types";
 import { NuvioMediaType, ResolvedMediaMeta } from "./types";
 
-const TMDB_API_KEY = "cfe422613b250f702980a3bbf9e90716";
+const DEFAULT_TMDB_API_KEY = "cfe422613b250f702980a3bbf9e90716";
 const TMDB_BASES = [
   "https://api.tmdb.org/3",
   "https://api.themoviedb.org/3",
 ];
 const CINEMETA_BASE = "https://v3-cinemeta.strem.io/meta";
+
+function getTmdbApiKey(): string {
+  const injected = (globalThis as { TMDB_API_KEY?: unknown }).TMDB_API_KEY;
+  return typeof injected === "string" && injected.trim() ? injected.trim() : DEFAULT_TMDB_API_KEY;
+}
 
 const metaCache = new Map<string, ResolvedMediaMeta>();
 
@@ -55,7 +60,7 @@ export async function resolveMediaMeta(
     for (const base of TMDB_BASES) {
       try {
         const res = await context.axios.get(
-          `${base}/${normalizedType}/${tmdbId}?api_key=${TMDB_API_KEY}&append_to_response=external_ids,alternative_titles`,
+          `${base}/${normalizedType}/${tmdbId}?api_key=${getTmdbApiKey()}&append_to_response=external_ids,alternative_titles`,
           { timeout: 8000 },
         );
         const data = res.data || {};

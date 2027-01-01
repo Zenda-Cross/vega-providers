@@ -19,11 +19,13 @@ function mapSubtitles(subtitles?: Stream["subtitles"]): NuvioSubtitle[] | undefi
   const mapped: NuvioSubtitle[] = [];
   subtitles.forEach((sub, idx) => {
     if (!sub?.uri) return;
+    const language = sub.language || "und";
     mapped.push({
-      id: `${sub.language || "und"}-${idx}`,
+      id: `${language}-${idx}`,
       url: sub.uri,
-      lang: sub.language || "und",
-      name: sub.title || sub.language || `Subtitle ${idx + 1}`,
+      lang: language,
+      language,
+      name: sub.title || language || `Subtitle ${idx + 1}`,
     });
   });
   return mapped.length > 0 ? mapped : undefined;

@@ -6,6 +6,7 @@ export interface NuvioSubtitle {
   id: string;
   url: string;
   lang: string;
+  language: string;
   name?: string;
 }
 

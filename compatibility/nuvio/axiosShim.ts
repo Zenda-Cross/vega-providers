@@ -50,30 +50,86 @@ function normalizeHeaders(input?: Record<string, unknown>): Record<string, strin
   return out;
 }
 
+const COMMON_RESPONSE_HEADERS = [
+  "content-type",
+  "content-length",
+  "content-disposition",
+  "content-encoding",
+  "content-range",
+  "accept-ranges",
+  "location",
+  "set-cookie",
+  "etag",
+  "last-modified",
+  "cache-control",
+  "expires",
+  "date",
+  "server",
+  "cf-ray",
+  "x-powered-by",
+  "access-control-allow-origin",
+];
+
 function responseHeadersToObject(headers: Headers): Record<string, any> {
   const out: Record<string, any> = {};
-  headers.forEach((value, key) => {
-    const lower = key.toLowerCase();
-    if (lower === "set-cookie") {
-      out[lower] = Array.isArray(out[lower]) ? [...out[lower], value] : [value];
-    } else {
-      out[lower] = value;
+  if (!headers) return out;
+  if (typeof headers.forEach === "function") {
+    headers.forEach((value, key) => {
+      const lower = key.toLowerCase();
+      if (lower === "set-cookie") {
+        out[lower] = Array.isArray(out[lower]) ? [...out[lower], value] : [value];
+      } else {
+        out[lower] = value;
+      }
+    });
+    return out;
+  }
+  if (typeof headers.get === "function") {
+    for (const key of COMMON_RESPONSE_HEADERS) {
+      const value = headers.get(key);
+      if (value !== null && value !== undefined && value !== "") {
+        out[key] = key === "set-cookie" ? [value] : value;
+      }
     }
-  });
+  }
   return out;
 }
 
 function buildUrl(config: ShimRequestConfig): string {
   const base = config.baseURL || "";
   const raw = config.url || "";
-  let url = /^https?:\/\//i.test(raw) ? raw : base ? new URL(raw, base).href : raw;
+  let url = /^https?:\/\//i.test(raw)
+    ? raw
+    : raw.startsWith("//")
+      ? `${/^http:/i.test(base) ? "http:" : "https:"}${raw}`
+      : base
+        ? new URL(raw, base).href
+        : raw;
   if (config.params && typeof config.params === "object") {
-    const parsed = new URL(url);
+    const hashIndex = url.indexOf("#");
+    const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
+    const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+    const queryIndex = withoutHash.indexOf("?");
+    const pathPart = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+    const existingQuery = queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "";
+    const entries: Record<string, string> = {};
+    if (existingQuery) {
+      for (const pair of existingQuery.split("&")) {
+        if (!pair) continue;
+        const eq = pair.indexOf("=");
+        const k = eq >= 0 ? decodeURIComponent(pair.slice(0, eq)) : decodeURIComponent(pair);
+        const v = eq >= 0 ? decodeURIComponent(pair.slice(eq + 1)) : "";
+        if (k) entries[k] = v;
+      }
+    }
     for (const [key, value] of Object.entries(config.params)) {
       if (value === undefined || value === null) continue;
-      parsed.searchParams.set(key, String(value));
+      entries[key] = String(value);
     }
-    url = parsed.href;
+    const qs = Object.entries(entries)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join("&");
+    url = `${pathPart}${qs ? `?${qs}` : ""}${hash}`;
   }
   return url;
 }

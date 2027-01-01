@@ -133,6 +133,7 @@ test("streamMapper converts Vega streams, strips DRM, and deduplicates URLs", ()
   assert.equal(deduped[0].quality, "1080p");
   assert.deepEqual(deduped[0].headers, { Referer: "https://example.com/" });
   assert.equal(deduped[0].subtitles[0].url, "https://cdn.example.com/en.vtt");
+  assert.equal(deduped[0].subtitles[0].language, "en");
 });
 
 test("adapter gracefully returns [] when a conditional WAF provider hits openWebView", async () => {
@@ -186,5 +187,39 @@ test("bufferShim round-trips utf8, base64, base64url, and hex", () => {
     assert.equal(globalThis.Buffer.from("hi", "utf8").toString("hex"), "6869");
   } finally {
     globalThis.Buffer = orig;
+  }
+});
+
+test("axiosShim works with NuvioMobile fetch (headers.get only) and preserves query params", async () => {
+  const { createAxiosShim } = loadTs("compatibility/nuvio/axiosShim.ts");
+  const originalFetch = global.fetch;
+  let capturedUrl = "";
+  global.fetch = async (url) => {
+    capturedUrl = String(url);
+    const map = { "content-type": "application/json", "set-cookie": "a=1" };
+    return {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      url: capturedUrl,
+      headers: {
+        get: (name) => map[String(name).toLowerCase()] || null,
+      },
+      text: async () => JSON.stringify({ ok: true }),
+      arrayBuffer: async () => new ArrayBuffer(0),
+    };
+  };
+
+  try {
+    const client = createAxiosShim();
+    const res = await client.get("https://api.example.com/search?existing=1#frag", {
+      params: { q: "fight club", page: 2 },
+    });
+    assert.deepEqual(res.data, { ok: true });
+    assert.equal(res.headers["content-type"], "application/json");
+    assert.deepEqual(res.headers["set-cookie"], ["a=1"]);
+    assert.equal(capturedUrl, "https://api.example.com/search?existing=1&q=fight%20club&page=2#frag");
+  } finally {
+    global.fetch = originalFetch;
   }
 });
