@@ -438,6 +438,7 @@ export async function hubcloudExtractor(
     for (const element of linkClass) {
       const itm = $(element);
       let link = itm.attr("href") || "";
+      if (isTboxLink(link, itm.text())) continue;
       let target: URL;
       try {
         target = new URL(link);
@@ -495,10 +496,6 @@ export async function hubcloudExtractor(
           break;
 
         case link?.includes("hubcloud") || link?.includes("/?id="):
-          if (isTboxLink(link, itm.text())) {
-            console.log("hubcloudExtractor: skipping TBOX archive page:", link);
-            break;
-          }
           try {
             const newLink = await resolveGdriveRedirect(
               link,

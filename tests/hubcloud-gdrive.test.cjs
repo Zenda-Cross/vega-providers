@@ -32,11 +32,13 @@ function makeInitialAndTokenPages(buttonsHtml) {
   return { initial, tokenPage };
 }
 
-test("hubcloudExtractor skips TBOX /drive/zd/ archive pages instead of emitting GDrive (download only)", async () => {
+test("hubcloudExtractor skips TBOX landing pages and worker archives", async () => {
   const requested = [];
   const { initial, tokenPage } = makeInitialAndTokenPages(`
     <a class="btn-success btn-lg h6" href="https://r2.cloudflarestorage.com/hub/file.mkv">Download [FSLv2 Server]</a>
     <a class="btn-secondary" href="https://hubcloud.mov/drive/zd/abc123token">Download [TBOX Server]</a>
+    <a class="btn-secondary" href="https://ddl2.example.workers.dev/archive/download">Download [TBOX Server]</a>
+    <a class="btn-secondary" href="https://media.example.workers.dev/video.mkv">Download [CF Worker]</a>
   `);
 
   const axios = async (url) => {
@@ -66,8 +68,9 @@ test("hubcloudExtractor skips TBOX /drive/zd/ archive pages instead of emitting 
     true,
   );
 
-  assert.equal(streams.length, 1);
+  assert.equal(streams.length, 2);
   assert.equal(streams[0].server, "CF Storage");
+  assert.equal(streams[1].link, "https://media.example.workers.dev/video.mkv");
   assert.ok(!requested.some((u) => u.includes("/drive/zd/")));
 });
 
