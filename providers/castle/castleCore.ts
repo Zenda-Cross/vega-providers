@@ -16,6 +16,10 @@ const ANDROID_VER = "13";
 const LOCATION_ID = "1001";
 const UA          = "okhttp/4.9.0";
 const SUFFIX      = "T!BgJB";
+const VERSION     = "2.1.1";
+const REPORT_KEY  = "hecQmcWkufMbEsBf";
+const GUID_KEY    = "castle_guid";
+const DEVICE_KEY  = "castle_device_id";
 
 export const SERIES_TYPES = new Set(["1", "3", "5"]);
 export const QUALITY_NAME: Record<string, string> = { "3": "1080p", "2": "720p", "1": "480p" };
@@ -161,6 +165,149 @@ function aes128CbcDecrypt(cipherBytes: Uint8Array, keyBytes: Uint8Array, ivBytes
   return out;
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += alphabet[b0 >>> 2];
+    out += alphabet[((b0 & 3) << 4) | (b1 >>> 4)];
+    out += i + 1 < bytes.length ? alphabet[((b1 & 15) << 2) | (b2 >>> 6)] : "=";
+    out += i + 2 < bytes.length ? alphabet[b2 & 63] : "=";
+  }
+  return out;
+}
+
+function aesEncryptBlock128(block: Uint8Array, w: Uint32Array): Uint8Array {
+  let s = new Uint8Array(16);
+  for (let c = 0; c < 4; c++) {
+    const rk = w[c];
+    for (let r = 0; r < 4; r++) {
+      s[c * 4 + r] = block[c * 4 + r] ^ ((rk >>> (24 - r * 8)) & 255);
+    }
+  }
+  for (let round = 1; round <= 10; round++) {
+    for (let i = 0; i < 16; i++) s[i] = AES_SBOX[s[i]];
+    const shifted = new Uint8Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        shifted[c * 4 + r] = s[((c + r) % 4) * 4 + r];
+      }
+    }
+    s = shifted;
+    if (round < 10) {
+      for (let c = 0; c < 4; c++) {
+        const a0 = s[c * 4], a1 = s[c * 4 + 1], a2 = s[c * 4 + 2], a3 = s[c * 4 + 3];
+        s[c * 4]     = aesMul(a0, 2) ^ aesMul(a1, 3) ^ a2 ^ a3;
+        s[c * 4 + 1] = a0 ^ aesMul(a1, 2) ^ aesMul(a2, 3) ^ a3;
+        s[c * 4 + 2] = a0 ^ a1 ^ aesMul(a2, 2) ^ aesMul(a3, 3);
+        s[c * 4 + 3] = aesMul(a0, 3) ^ a1 ^ a2 ^ aesMul(a3, 2);
+      }
+    }
+    for (let c = 0; c < 4; c++) {
+      const rk = w[round * 4 + c];
+      for (let r = 0; r < 4; r++) {
+        s[c * 4 + r] ^= (rk >>> (24 - r * 8)) & 255;
+      }
+    }
+  }
+  return s;
+}
+
+function aes128CbcEncrypt(plainBytes: Uint8Array, keyBytes: Uint8Array, ivBytes: Uint8Array): Uint8Array {
+  const pad = 16 - (plainBytes.length % 16);
+  const padded = new Uint8Array(plainBytes.length + pad);
+  padded.set(plainBytes);
+  padded.fill(pad, plainBytes.length);
+  const w = aes128KeyExpansion(keyBytes);
+  const out = new Uint8Array(padded.length);
+  let prev = ivBytes;
+  for (let offset = 0; offset < padded.length; offset += 16) {
+    const block = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) block[i] = padded[offset + i] ^ prev[i];
+    const enc = aesEncryptBlock128(block, w);
+    out.set(enc, offset);
+    prev = enc;
+  }
+  return out;
+}
+
+/* Minimal MD5 so the device ID matches the app's UUID.nameUUIDFromBytes(androidId). */
+const MD5_K = new Int32Array([
+  0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+  0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+  0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+  0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+  0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+  0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+  0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+  0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+]);
+const MD5_S = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+
+function md5Bytes(input: Uint8Array): Uint8Array {
+  const len = input.length;
+  const paddedLen = (((len + 8) >>> 6) + 1) << 6;
+  const msg = new Uint8Array(paddedLen);
+  msg.set(input);
+  msg[len] = 0x80;
+  const bitLen = len * 8;
+  msg[paddedLen - 8] = bitLen & 255;
+  msg[paddedLen - 7] = (bitLen >>> 8) & 255;
+  msg[paddedLen - 6] = (bitLen >>> 16) & 255;
+  msg[paddedLen - 5] = (bitLen >>> 24) & 255;
+  let a0 = 0x67452301, b0 = 0xefcdab89 | 0, c0 = 0x98badcfe | 0, d0 = 0x10325476;
+  const M = new Int32Array(16);
+  for (let off = 0; off < paddedLen; off += 64) {
+    for (let i = 0; i < 16; i++) {
+      M[i] = msg[off + i * 4] | (msg[off + i * 4 + 1] << 8) | (msg[off + i * 4 + 2] << 16) | (msg[off + i * 4 + 3] << 24);
+    }
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F: number, g: number;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      const sum = (F + A + MD5_K[i] + M[g]) | 0;
+      A = D; D = C; C = B;
+      B = (B + ((sum << MD5_S[i]) | (sum >>> (32 - MD5_S[i])))) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  const out = new Uint8Array(16);
+  const words = [a0, b0, c0, d0];
+  for (let i = 0; i < 4; i++) {
+    out[i * 4] = words[i] & 255;
+    out[i * 4 + 1] = (words[i] >>> 8) & 255;
+    out[i * 4 + 2] = (words[i] >>> 16) & 255;
+    out[i * 4 + 3] = (words[i] >>> 24) & 255;
+  }
+  return out;
+}
+
+function uuidV3(seed: string): string {
+  const h = md5Bytes(utf8ToBytes(seed));
+  h[6] = (h[6] & 0x0f) | 0x30;
+  h[8] = (h[8] & 0x3f) | 0x80;
+  let hex = "";
+  for (let i = 0; i < h.length; i++) hex += (h[i] + 0x100).toString(16).slice(1);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function randomHex(length: number): string {
+  let out = "";
+  for (let i = 0; i < length; i++) out += Math.floor(Math.random() * 16).toString(16);
+  return out;
+}
+
 function base64ToBytes(b64: string): Uint8Array {
   const clean = b64.replace(/\s/g, "").replace(/=+$/, "");
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -236,6 +383,12 @@ export function decryptCBC(cipherB64: string, key: Uint8Array): string {
   return text;
 }
 
+/** Encrypt an AES-128-CBC / PKCS7 UTF-8 payload to base64. */
+export function encryptCBC(plainText: string, key: Uint8Array): string {
+  const plainBytes = utf8ToBytes(plainText);
+  return bytesToBase64(aes128CbcEncrypt(plainBytes, key, key));
+}
+
 /** Wraps 16+ digit IDs in quotes so JSON.parse doesn’t lose precision. */
 export function castleSafeParse(text: string): any {
   const cleaned = String(text).replace(
@@ -267,6 +420,84 @@ async function getSecurityKey(ctx: ProviderContext): Promise<Uint8Array> {
   cachedKey   = deriveKey(data.data);
   cachedKeyAt = now;
   return cachedKey;
+}
+
+/* ================================================================== */
+/* Device registration (share-init ainit) + request auth headers      */
+/* ================================================================== */
+let cachedGuid: string | null = null;
+let cachedDeviceId: string | null = null;
+
+async function kvGet(ctx: ProviderContext, key: string): Promise<any> {
+  try {
+    const store = (ctx as any).kvStore;
+    return store ? await store.get(key) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function kvSet(ctx: ProviderContext, key: string, value: unknown): Promise<void> {
+  try {
+    const store = (ctx as any).kvStore;
+    if (store) await store.set(key, value);
+  } catch { /* ignore storage errors */ }
+}
+
+async function getDeviceId(ctx: ProviderContext): Promise<string> {
+  if (cachedDeviceId) return cachedDeviceId;
+  let id = await kvGet(ctx, DEVICE_KEY);
+  if (typeof id !== "string" || !id) {
+    // The app derives a v3 UUID from the device's Android ID; use a stable random seed.
+    id = uuidV3(randomHex(16));
+    await kvSet(ctx, DEVICE_KEY, id);
+  }
+  cachedDeviceId = id;
+  return id;
+}
+
+async function getGuid(ctx: ProviderContext, signal?: AbortSignal): Promise<string> {
+  if (cachedGuid) return cachedGuid;
+  const stored = await kvGet(ctx, GUID_KEY);
+  if (typeof stored === "string" && stored) {
+    cachedGuid = stored;
+    return stored;
+  }
+
+  const key = await getSecurityKey(ctx);
+  const base = await getApiBase();
+  const reportKey = utf8ToBytes(REPORT_KEY);
+  const report = JSON.stringify({ buildTime: String(Date.now()) });
+  const val = encryptCBC(report, reportKey);
+  const res = await ctx.axios.post(
+    `${base}/share-init/v1.8.7/init/ainit?clientType=1`,
+    JSON.stringify({ val }),
+    {
+      headers: { "User-Agent": UA, "Content-Type": "application/json; charset=utf-8" },
+      responseType: "arraybuffer",
+      ...(signal ? { signal } : {}),
+    },
+  );
+  const env = await unwrap(res.data, key);
+  const guid = env?.data?.guid;
+  if (!guid) throw new Error("CastleTV: device registration failed");
+  cachedGuid = String(guid);
+  await kvSet(ctx, GUID_KEY, cachedGuid);
+  return cachedGuid;
+}
+
+async function getAuthHeaders(ctx: ProviderContext, signal?: AbortSignal): Promise<Record<string, string>> {
+  const guid = await getGuid(ctx, signal);
+  const deviceId = await getDeviceId(ctx);
+  return {
+    version: VERSION,
+    clientType: CLIENT_TYPE,
+    deviceId,
+    guid,
+    channel: CHANNEL,
+    timestamp: String(Date.now()),
+    nonce: randomHex(32),
+  };
 }
 
 /* ================================================================== */
@@ -307,10 +538,16 @@ export async function fetchDecrypted(url: string, ctx: ProviderContext, signal?:
   return unwrap(res.data, key);
 }
 
-export async function postDecrypted(url: string, body: any, ctx: ProviderContext, signal?: AbortSignal): Promise<any> {
+export async function postDecrypted(
+  url: string,
+  body: any,
+  ctx: ProviderContext,
+  signal?: AbortSignal,
+  extraHeaders: Record<string, string> = {},
+): Promise<any> {
   const key = await getSecurityKey(ctx);
   const res = await ctx.axios.post(url, body, {
-    headers: { "User-Agent": UA, "Content-Type": "application/json; charset=utf-8" },
+    headers: { "User-Agent": UA, "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
     responseType: "arraybuffer",
     ...(signal ? { signal } : {}),
   });
@@ -369,7 +606,7 @@ export async function apiVideoUrl(
   signal?: AbortSignal,
 ) {
   const base = await getApiBase();
-  const url = `${base}/film-api/v2.0.1/movie/getVideo2?clientType=${CLIENT_TYPE}&packageName=${PACKAGE}&channel=${CHANNEL}&lang=${LANG}`;
+  const url = `${base}/film-api/v2.0.7/movie/getVideo2?clientType=${CLIENT_TYPE}&packageName=${PACKAGE}&channel=${CHANNEL}&lang=${LANG}`;
   const body: any = {
     mode: MODE,
     appMarket: APP_MARKET,
@@ -381,10 +618,14 @@ export async function apiVideoUrl(
     episodeId: String(episodeId),
     isNewUser: "true",
     resolution: String(resolution),
+    useVipCdn: "false",
+    networkType: "wifi",
+    secure: "0",
     packageName: PACKAGE,
   };
   if (languageId != null && languageId !== "") body.languageId = String(languageId);
-  return postDecrypted(url, body, ctx, signal);
+  const headers = await getAuthHeaders(ctx, signal);
+  return postDecrypted(url, body, ctx, signal, headers);
 }
 
 /* ================================================================== */

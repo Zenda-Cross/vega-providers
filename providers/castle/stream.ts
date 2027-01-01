@@ -1,3 +1,4 @@
+import { throwProviderError } from "../providerErrors";
 import { ProviderContext, Stream } from "../types";
 import {
   apiMovieDetails,
@@ -29,11 +30,10 @@ export async function getStream({
     const episodes: any[] = Array.isArray(details.episodes) ? details.episodes : [];
     if (!episodes.length) return [];
 
-    let episode =
-      (episodeId && episodes.find((e) => String(e.id) === String(episodeId))) ||
-      (episodes.length === 1 ? episodes[0] : null) ||
-      episodes[0];
-    if (!episode?.id) return [];
+    const episode = episodeId
+      ? episodes.find((item) => String(item?.id) === episodeId)
+      : episodes[0];
+    if (!episode?.id) throw new Error("The selected episode is unavailable.");
 
     const epId   = String(episode.id);
     const title  = details.title || "Castle TV";
@@ -43,19 +43,33 @@ export async function getStream({
     const streams: Stream[] = [];
     const seen = new Set<string>();
 
+    let lastError: unknown;
+    let blocked: Error | undefined;
+
     async function tryOne(langId: string | null, langName: string, res: string) {
+      if (blocked || signal?.aborted) return;
       try {
         const envV = await apiVideoUrl(movieId, epId, res, langId, providerContext, signal);
         const v    = envV?.data?.data ?? envV?.data ?? {};
-        const url  = v.videoUrl;
-        if (!url || v.permissionDenied === true) return;
+        if (v.inBlacklist === true || v.versionTooLow === true) {
+          blocked = new Error(v.inBlacklist
+            ? "Castle TV blocked this playback request."
+            : "Castle TV requires a newer client version.");
+          return;
+        }
+        if (v.permissionDenied === true) {
+          lastError = new Error("Castle TV denied access to this video.");
+          return;
+        }
+        const url = v.videoUrl;
+        if (!url) return;
         if (seen.has(url)) return;
         seen.add(url);
 
         const parts = [title];
         if (langName) parts.push(langName);
         if (QUALITY_NAME[res]) parts.push(QUALITY_NAME[res]);
-        if (/preview/i.test(url)) parts.push("preview");
+        if (v.isPreview === true || /preview/i.test(url)) parts.push("preview");
 
         streams.push({
           server:  parts.join(" - "),
@@ -63,8 +77,8 @@ export async function getStream({
           type:    /\.m3u8(\?|#|$)/i.test(url) ? "m3u8" : "mp4",
           quality: String(QUALITY_NUM[res] || res || "720"),
         });
-      } catch {
-        /* try next */
+      } catch (error) {
+        lastError = error;
       }
     }
 
@@ -83,9 +97,12 @@ export async function getStream({
       }
     }
 
+    if (!streams.length && !signal?.aborted) {
+      if (blocked) throw blocked;
+      if (lastError) throw lastError;
+    }
     return streams;
   } catch (err) {
-    console.error("CastleTV getStream error:", err);
-    return [];
+    throwProviderError("Castle TV", "getStream", err);
   }
 }

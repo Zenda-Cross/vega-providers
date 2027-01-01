@@ -69,14 +69,12 @@ export const getMeta = async function ({
           ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
           title:        `Season ${sNum}`,
           episodesLink: seasonLink(s.movieId),
-          directLinks:  [],
         });
       }
       if (!links.length) {
         links.push({
           title:        "Episodes",
           episodesLink: seasonLink(details.id ?? movieId),
-          directLinks:  [],
         });
       }
       info.linkList = links;

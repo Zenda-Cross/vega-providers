@@ -481,7 +481,7 @@
   {
     "display_name": "Castle TV",
     "value": "castle",
-    "version": "1.3",
+    "version": "1.5",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/castle.png",
     "type": "global",
     "disabled": false
