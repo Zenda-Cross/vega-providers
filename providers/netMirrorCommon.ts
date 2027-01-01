@@ -1189,6 +1189,54 @@ export const getEpisodePosterUrl = (id: string, prefix: NetMirrorOtt): string =>
   return `https://imgcdn.kim/poster/v/150/${id}.jpg`;
 };
 
+function parseSearchPosts(response: any, prefix: NetMirrorOtt): Post[] | undefined {
+  if (!response || response.status < 200 || response.status >= 300 || isCloudflareChallenge(response)) {
+    return undefined;
+  }
+  const body = parseJsonBody(response.data);
+  const data = parseJsonBody(body?.data) ?? body;
+  if (body?.error || body?.success === false || data?.error || data?.success === false) {
+    return undefined;
+  }
+  const rows = Array.isArray(data) ? data : data?.searchResult ?? body?.searchResult;
+  if (!Array.isArray(rows)) return undefined;
+
+  const posts: Post[] = [];
+  const seen = new Set<string>();
+  for (const item of rows) {
+    const service = String(item?.ott || "").toLowerCase();
+    if (service && ["nf", "pv", "dp", "hs"].includes(service)) {
+      const owner = service === "dp" ? "hs" : service === "nf" ? "" : service;
+      if (owner !== prefix) continue;
+    }
+    const id = String(item?.id ?? "").trim();
+    const title = String(item?.t || item?.title || "").trim();
+    if (!id || id.includes("|") || !title || seen.has(id)) continue;
+    seen.add(id);
+    titleCache.set(id, title);
+    const year = item.y || item.year || (item.r !== "Series" && item.r);
+    posts.push({
+      title,
+      link: `${id}|${prefix}|${encodeURIComponent(title)}`,
+      image: getPosterUrl(id, prefix),
+      tag: year ? String(year) : undefined,
+      aspectRatio: prefix === "pv" ? 16 / 9 : undefined,
+    });
+  }
+  return rows.length && !posts.length ? undefined : posts;
+}
+
+// Vega runs catalog and search in separate workers. Keep a compact title index
+// per origin and service so a failed search can still find recent catalog items.
+const searchIndexKey = (baseUrl: string, prefix: NetMirrorOtt) =>
+  `netmirror_titles:${baseUrl}|${prefix}`;
+
+function searchText(value: string): string {
+  return value.toLowerCase().normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
 export const netMirrorSearch = async ({
   searchQuery,
   page,
@@ -1203,60 +1251,97 @@ export const netMirrorSearch = async ({
   signal?: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> => {
+  const query = searchQuery?.trim();
+  const needle = searchText(query || "");
+  if (!needle || signal?.aborted) return [];
+  let baseUrl = await getNetMirrorBaseUrl(providerContext);
+  const cookies = await getNetMirrorCookie(providerContext, prefix);
+  const t = Math.round(Date.now() / 1000);
+  let posts: Post[] | undefined;
+  let status: number | undefined;
   try {
-    if (page > 1) return [];
-    const baseUrl = await getNetMirrorBaseUrl(providerContext);
-    const query = searchQuery?.trim();
-    if (!query) return [];
-
-    const cookies = await getNetMirrorCookie(providerContext, prefix);
-    const t = Math.round(Date.now() / 1000);
-    const searchPath = `/mobile/search.php?s=${encodeURIComponent(query)}&t=${t}`;
-
-    const { response: res } = await netMirrorRequest(providerContext, {
+    const result = await netMirrorRequest(providerContext, {
       method: "get",
       baseUrl,
-      path: searchPath,
+      path: `/mobile/search.php?s=${encodeURIComponent(query)}&t=${t}`,
       cookieStr: cookies,
       signal,
       allowCloudflarePrompt: true,
     });
+    baseUrl = result.baseUrl;
+    status = result.response?.status;
+    posts = parseSearchPosts(result.response, prefix);
+  } catch {
+    // A transport failure can still be served from the last catalog.
+  }
+  if (signal?.aborted) return [];
 
-    if (
-      !res ||
-      res.status < 200 ||
-      res.status >= 300 ||
-      isCloudflareChallenge(res)
-    ) {
-      return [];
+  const matches = (title: string) => searchText(title).includes(needle);
+  const candidates = posts?.filter(post => matches(post.title)) ?? [];
+  if (!posts || posts.length > 0) {
+    const cached = await providerContext.kvStore?.get<{
+      timestamp: number;
+      titles: [string, string][];
+    }>(searchIndexKey(baseUrl, prefix)).catch(() => undefined);
+    const titles = new Map<string, string>();
+    if (cached && Date.now() - cached.timestamp < 86400000) {
+      for (const [id, title] of cached.titles) titles.set(id, title);
+    } else if (posts && !candidates.length) {
+      // A first search may only return recommendations, before the catalog has loaded.
+      for (const tray of await getCachedHomeTrays(providerContext, prefix)) {
+        for (const item of tray.items) {
+          if (item.alt?.trim()) titles.set(item.id, item.alt.trim());
+        }
+      }
     }
-
-    const body = parseJsonBody<{ searchResult?: any[] }>(res.data);
-    const results = body?.searchResult || [];
-    const catalog: Post[] = [];
-
-    for (const item of results) {
-      const id = item?.id;
-      const title = item?.t || "";
-      if (!id) continue;
-
-      const image = getPosterUrl(id, prefix);
-      const link = `${id}|${prefix}|${encodeURIComponent(title)}`;
-
-      catalog.push({
+    for (const post of candidates) titles.delete(post.link.split("|")[0]);
+    for (const [id, title] of titles) {
+      if (!matches(title)) continue;
+      candidates.push({
         title,
-        link,
-        image,
-        tag: item?.y || (item?.r && item.r !== "Series" ? item.r : undefined),
+        link: `${id}|${prefix}|${encodeURIComponent(title)}`,
+        image: getPosterUrl(id, prefix),
         aspectRatio: prefix === "pv" ? 16 / 9 : undefined,
       });
     }
-
-    return catalog;
-  } catch (err) {
-    console.error(`netMirrorSearch error [${prefix}]:`, err);
-    return [];
+    if (!posts && !candidates.length) {
+      throw new Error(`NetMirror search unavailable${status ? ` (HTTP ${status})` : ""}.`);
+    }
   }
+
+  // Search is shared across services. Confirm the ID on the same service
+  // that getMeta will use, including when the result omits its OTT field.
+  const prefixPath = prefix ? `${prefix}/` : "";
+  const verify = async (post: Post): Promise<Post | undefined> => {
+    const id = post.link.split("|")[0];
+    try {
+      const { response } = await netMirrorRequest(providerContext, {
+        method: "get",
+        baseUrl,
+        path: `/mobile/${prefixPath}post.php?id=${encodeURIComponent(id)}&t=${t}`,
+        cookieStr: cookies,
+        signal,
+        timeout: 5000,
+        allowCloudflarePrompt: false,
+      });
+      const details = readTitleResponse(response, "details");
+      const title = typeof details.title === "string" ? details.title.trim() : "";
+      if (!title || !matches(title)) return;
+      return { ...post, title, link: `${id}|${prefix}|${encodeURIComponent(title)}` };
+    } catch {
+      return undefined;
+    }
+  };
+
+  const start = Math.max(0, ((page || 1) - 1) * 12);
+  const batch = candidates.slice(start, start + 12);
+  const results: Post[] = [];
+  for (let i = 0; i < batch.length; i += 4) {
+    if (signal?.aborted) return [];
+    const checked = await Promise.all(batch.slice(i, i + 4).map(verify));
+    for (const post of checked) if (post) results.push(post);
+  }
+  return results;
 };
 
 interface HomeTrayItem {
@@ -1478,6 +1563,19 @@ export const getCachedHomeTrays = async (
         homeTrayCache.set(`${effectiveBaseUrl}|${prefix}`, entry);
         if (effectiveBaseUrl !== baseUrl) {
           homeTrayCache.set(cacheKey, entry);
+        }
+        const titles = new Map<string, string>();
+        for (const tray of trays) {
+          for (const item of tray.items) {
+            const title = item.alt?.trim();
+            if (title) titles.set(item.id, title);
+          }
+        }
+        if (titles.size && providerContext.kvStore) {
+          await providerContext.kvStore.set(searchIndexKey(effectiveBaseUrl, prefix), {
+            timestamp: entry.timestamp,
+            titles: [...titles],
+          }).catch(() => {});
         }
         return trays;
       }
@@ -1768,30 +1866,7 @@ export const netMirrorGetPosts = async ({
       allowCloudflarePrompt: false,
     });
 
-    const searchData =
-      res && res.status >= 200 && res.status < 300 && !isCloudflareChallenge(res)
-        ? parseJsonBody<{ searchResult?: any[] }>(res.data)
-        : null;
-    const results = searchData?.searchResult || [];
-    const catalog: Post[] = [];
-
-    for (const item of results) {
-      const id = item?.id;
-      const title = item?.t || "";
-      if (!id) continue;
-
-      titleCache.set(String(id), title);
-      const image = getPosterUrl(id, prefix);
-      const link = `${id}|${prefix}|${encodeURIComponent(title)}`;
-
-      catalog.push({
-        title,
-        link,
-        image,
-        tag: item?.y || (item?.r && item.r !== "Series" ? item.r : undefined),
-        aspectRatio: prefix === "pv" ? 16 / 9 : undefined,
-      });
-    }
+    const catalog = parseSearchPosts(res, prefix) ?? [];
 
     // Ultimate fallback if search returned 0 results: use the filter's mapped OTT tray
     const fallbackTray =

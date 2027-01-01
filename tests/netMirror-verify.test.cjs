@@ -1305,3 +1305,52 @@ test("netMirrorGetPosts returns distinct trays when home tray titles do not matc
   assert.equal(mixedTitles[3], "Mixed Hindi");
   assert.equal(new Set(mixedTitles).size, 4, `Expected 4 distinct trays, got: ${mixedTitles}`);
 });
+
+test("NetMirror search reads wrapped results and falls back to matching catalog titles across workers", async () => {
+  const kvStore = createKvStore({
+    netmirror_base_url: { baseUrl: "https://provider.example", ts: Date.now() },
+    t_hash_t: VALID_TOKEN,
+  });
+  for (const prefix of ["", "pv", "hs"]) {
+    const title = "Dark & Light " + (prefix || "nf");
+    let response = { status: 403, data: "Page Not Found: error - BS444" };
+    const providerContext = {
+      kvStore,
+      cheerio,
+      axios: {
+        get: async url => {
+          if (url.includes("/mobile/search.php")) return response;
+          if (url.includes("/post.php")) {
+            const id = new URL(url).searchParams.get("id");
+            const expectedPath = prefix ? `/mobile/${prefix}/post.php` : "/mobile/post.php";
+            if (new URL(url).pathname !== expectedPath) return { status: 404 };
+            const name = id === "7" ? title : id === "99" ? "Dark" : "Wrong title";
+            return { status: 200, data: { data: { title: name } } };
+          }
+          return {
+            status: 200,
+            data: `<div class="tray-container"><h2>Latest</h2>
+              <article data-post="7"><img alt="${title}"></article>
+              <article data-post="8"><img alt="Unrelated"></article></div>`,
+          };
+        },
+      },
+    };
+    await loadNetMirror().getCachedHomeTrays(providerContext, prefix);
+    const search = loadNetMirror().netMirrorSearch;
+    const args = { providerContext, prefix, searchQuery: " DARK ", page: 1 };
+    const cached = await search(args);
+    assert.equal(cached.length, 1);
+    assert.equal(cached[0].link, `7|${prefix}|${encodeURIComponent(title)}`);
+    assert.equal(cached[0].aspectRatio, prefix === "pv" ? 16 / 9 : undefined);
+    response = { status: 200, data: { data: { searchResult: [] } } };
+    assert.equal((await search(args)).length, 0);
+    const row = { id: 99, title: "Dark", year: 2017 };
+    response = { status: 200, data: { data: JSON.stringify({ searchResult: [row, row, {id: 23, t: "Unrelated"}, {id: 88, t: "Dark"}] }) } };
+    const hits = await search(args);
+    assert.equal(hits.length, 2);
+    assert.equal(hits[1].link, cached[0].link);
+    assert.equal(hits[0].link, `99|${prefix}|Dark`);
+    assert.equal(hits[0].tag, "2017");
+  }
+});
