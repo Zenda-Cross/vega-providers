@@ -43,7 +43,7 @@ export const getSearchPosts = async function ({
 }): Promise<Post[]> {
   const { axios, cheerio } = providerContext;
   const baseUrl = await getBaseUrl("Moviesmod");
-  const url = `${baseUrl}/search/${searchQuery}/page/${page}/`;
+  const url = `${baseUrl}/search/${encodeURIComponent(searchQuery.trim())}/page/${page}/`;
   return posts({
     baseUrl,
     url,

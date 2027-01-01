@@ -37,7 +37,7 @@ export const getSearchPosts = async ({
   providerContext: ProviderContext;
 }): Promise<Post[]> => {
   const baseUrl = await getBaseUrl("UhdMovies");
-  const url = `${baseUrl}/search/${searchQuery}/page/${page}/`;
+  const url = `${baseUrl}/search/${encodeURIComponent(searchQuery.trim())}/page/${page}/`;
 
   return posts(baseUrl, url, signal, providerContext, "search posts");
 };
@@ -54,15 +54,29 @@ async function getWithWAF(
   } catch (error: any) {
     if (error.response?.status === 403 && openWebView) {
       console.log(`WAF detected (403) for ${url}, using solver...`);
-      const wafResult = await openWebView(baseUrl, {
+      const wafResult = await openWebView(url, {
         title: "Solve the captcha below and click done",
         description: "Required to bypass anti-bot protection.",
         headers: { ...headers, Referer: baseUrl },
         waitForCookie: "cf_clearance",
         force: true,
       });
-      return await axios.get(url, {
-        headers: { ...headers, Referer: baseUrl, Cookie: wafResult.cookie },
+      if (
+        typeof wafResult.data === "string" &&
+        wafResult.data.trim().length > 50 &&
+        !/<title>\s*(?:Just a moment|Attention Required)[^<]*<\/title>|challenges\.cloudflare\.com/i.test(
+          wafResult.data,
+        )
+      ) {
+        return { data: wafResult.data };
+      }
+      return await axios.get(wafResult.url || url, {
+        headers: {
+          ...headers,
+          Referer: baseUrl,
+          ...(wafResult.userAgent ? { "User-Agent": wafResult.userAgent } : {}),
+          Cookie: wafResult.cookies || wafResult.cookie,
+        },
       });
     }
     throw error;

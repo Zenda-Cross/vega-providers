@@ -86,7 +86,7 @@
   {
     "display_name": "MoviesMod",
     "value": "mod",
-    "version": "2.19",
+    "version": "2.20",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/mod.png",
     "type": "global",
     "disabled": false
@@ -94,7 +94,7 @@
   {
     "display_name": "UHDMovies",
     "value": "uhd",
-    "version": "2.7",
+    "version": "2.8",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/uhd.webp",
     "type": "global",
     "disabled": false
