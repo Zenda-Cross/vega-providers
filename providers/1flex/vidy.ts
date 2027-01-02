@@ -154,18 +154,22 @@ function parseQuality(label?: string): "360" | "480" | "720" | "1080" | "2160" {
   return "1080";
 }
 
-const VIDY_CITIES = [
-  "miami",
-  "boise",
-  "chicago",
-  "vegas",
-  "reno",
-  "oakland",
-  "seattle",
-  "phoenix",
-  "austin",
-  "dallas",
-  "delhi",
+const VIDY_CITIES: Array<{ id: string; tag?: string }> = [
+  { id: "miami" },
+  { id: "nashville" },
+  { id: "chicago" },
+  { id: "detroit" },
+  { id: "vegas" },
+  { id: "reno" },
+  { id: "seattle" },
+  { id: "phoenix" },
+  { id: "portland" },
+  { id: "austin" },
+  { id: "munich", tag: "German" },
+  { id: "berlin", tag: "German" },
+  { id: "paris", tag: "French" },
+  { id: "delhi", tag: "Hindi" },
+  { id: "cancun", tag: "Spanish" },
 ];
 
 const SEED_CACHE_PREFIX = "1flex:vidy:seed:";
@@ -297,7 +301,7 @@ export async function extractVidyStreams({
     if (!seed) return { streams: [], subtitles: [] };
 
     const params = {
-      title: encodeURIComponent(meta.title || ""),
+      title: meta.title || "",
       mediaType: isMovie ? "movie" : "tv",
       year: meta.year || "",
       episodeId: Number(episode || 1),
@@ -308,9 +312,9 @@ export async function extractVidyStreams({
     };
 
     const cityResults = await Promise.all(
-      VIDY_CITIES.map(async (city) => {
+      VIDY_CITIES.map(async (cityInfo) => {
         try {
-          const res = await axios.get(`${WE_API}/${city}/sources`, {
+          const res = await axios.get(`${WE_API}/${cityInfo.id}/sources`, {
             params,
             headers: VIDY_API_HEADERS,
             signal,
@@ -319,7 +323,7 @@ export async function extractVidyStreams({
           });
           if (res.status !== 200 || typeof res.data !== "string") return null;
           const decoded = decryptVidyPayload(res.data, seed, mediaIdNum);
-          return { city, decoded };
+          return { city: cityInfo.id, tag: cityInfo.tag, decoded };
         } catch {
           return null;
         }
@@ -339,11 +343,15 @@ export async function extractVidyStreams({
       for (const src of sources) {
         if (!src?.url || seenUrls.has(src.url)) continue;
         seenUrls.add(src.url);
+        const tagLabel = item.tag ? ` - ${item.tag}` : "";
         const qLabel = src.quality ? ` (${src.quality})` : "";
-        const isMp4 = src.url.includes(".mp4") || src.url.includes(".mkv");
+        const isMp4 =
+          src.url.includes(".mp4") ||
+          src.url.includes("/mp4/") ||
+          src.url.includes(".mkv");
         const isMpd = src.url.includes(".mpd");
         streams.push({
-          server: `1Flex - ${cap(item.city)}${qLabel}`,
+          server: `1Flex - ${cap(item.city)}${tagLabel}${qLabel}`,
           link: src.url,
           type: isMpd ? "mpd" : isMp4 ? "mp4" : "m3u8",
           quality: parseQuality(src.quality),

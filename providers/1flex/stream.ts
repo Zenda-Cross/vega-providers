@@ -3,6 +3,7 @@ import { attachHlsDownloadOptions } from "../hlsDownloadOptions";
 import { decryptStreamPayload, extractVidukiStreams } from "./crypto";
 import { extractVidyStreams } from "./vidy";
 import { verifyStreams } from "./probe";
+import { extractVidrockStreams } from "../extractors/vidrock";
 
 const CORE_BASE = "https://core.vidzee.wtf";
 const DB_BASE = "https://db.1flow.st";
@@ -222,15 +223,30 @@ export const getStream = async function ({
     .then((streams) => verifyStreams(streams, axios, signal))
     .catch(() => [] as Stream[]);
 
-  const [vidyResult, vidukiStreams, vidzeeStreams] = await Promise.all([
+  // 5. VidRock (1flow.st Main 5) + verify reachability
+  const vidrockPromise = extractVidrockStreams({
+    tmdbId,
+    season: Number(season),
+    episode: Number(episode),
+    isMovie,
+    providerContext,
+    signal,
+    labelPrefix: "1Flex - VidRock",
+    skipProbe: true,
+  })
+    .then((streams) => verifyStreams(streams, axios, signal))
+    .catch(() => [] as Stream[]);
+
+  const [vidyResult, vidukiStreams, vidzeeStreams, vidrockStreams] = await Promise.all([
     vidyPromise,
     vidukiPromise,
     vidzeePromise,
+    vidrockPromise,
   ]);
 
   const combined: Stream[] = [];
   const seenLinks = new Set<string>();
-  for (const s of [...vidyResult.streams, ...vidukiStreams, ...vidzeeStreams]) {
+  for (const s of [...vidyResult.streams, ...vidukiStreams, ...vidzeeStreams, ...vidrockStreams]) {
     if (!s?.link || seenLinks.has(s.link)) continue;
     seenLinks.add(s.link);
     combined.push(s);

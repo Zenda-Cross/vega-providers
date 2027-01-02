@@ -85,22 +85,77 @@ for (const type of ['movie', 'series']) {
   });
 }
 
-test('Movy refreshes a rejected seed once for concurrent servers and retries once', async () => {
+test('Movy refreshes a rejected seed once for concurrent servers, skips dead routes, and drops dead playlists', async () => {
   const {extractMovyStreams} = load('providers/extractors/movy.ts');
   let seeds = 0, initial = 0, retries = 0;
+  const requestedRoutes = [];
   const axios = {get: async (url, config) => {
-    if (url.includes('/seed?')) return {data: {seed: ++seeds === 1 ? 'old' : 'new', ttlMs: 30000}};
+    if (url.includes('/seed?')) return {status: 200, data: {seed: ++seeds === 1 ? 'old' : 'new', ttlMs: 30000}};
+    if (url === 'https://cdn.example/video.m3u8') return {status: 200, data: '#EXTM3U\n#EXTINF:6,\nseg.ts\n'};
+    if (url === 'https://cdn.example/seg.ts') return {status: 206, data: new Uint8Array([0x47])};
+    requestedRoutes.push(url);
+    assert.equal(config.params.title, 'Fight Club');
     if (config.params.seed === 'old') { initial++; throw {response: {status: 401}}; }
     assert.equal(config.params.seed, 'new'); retries++;
-    if (url.includes('/miami/')) return {data: '/a3h8or/3D+AFwkzD1sspYpubnaqBa4zTiTxgOXXdmc26Egl92BWQYCYMUFV9HNTAAKMB8RGmgbExESz2y4NcPdlF3pEaKFrvZCKQA=='};
+    if (url.includes('/miami/')) return {status: 200, data: '/a3h8or/3D+AFwkzD1sspYpubnaqBa4zTiTxgOXXdmc26Egl92BWQYCYMUFV9HNTAAKMB8RGmgbExESz2y4NcPdlF3pEaKFrvZCKQA=='};
     throw {response: {status: 401}};
   }};
-  const result = await extractMovyStreams({tmdbId: '550', type: 'movie', providerContext: {axios, commonHeaders: {}}});
+  const result = await extractMovyStreams({tmdbId: '550', title: 'Fight Club', type: 'movie', providerContext: {axios, commonHeaders: {}}});
   assert.equal(result.length, 1);
   assert.equal(result[0].link, 'https://cdn.example/video.m3u8');
   assert.equal(seeds, 2);
-  assert.equal(initial, 11);
-  assert.equal(retries, 11);
+  assert.equal(initial, 15);
+  assert.equal(retries, 15);
+  for (const dead of ['/boise/', '/atlanta/', '/dallas/', '/tampa/', '/orlando/']) {
+    assert.equal(requestedRoutes.some(u => u.includes(dead)), false);
+  }
+  for (const added of ['/nashville/', '/detroit/', '/portland/', '/chicago/', '/reno/', '/munich/', '/berlin/', '/paris/']) {
+    assert.equal(requestedRoutes.some(u => u.includes(added)), true);
+  }
+});
+
+test('Movy drops streams whose playlist returns HTTP 404 or fails segment check', async () => {
+  const {extractMovyStreams} = load('providers/extractors/movy.ts');
+  const axios = {get: async (url) => {
+    if (url.includes('/seed?')) return {status: 200, data: {seed: 'new', ttlMs: 30000}};
+    if (url === 'https://cdn.example/video.m3u8') return {status: 404, data: 'Not Found'};
+    if (url.includes('/miami/')) return {status: 200, data: '/a3h8or/3D+AFwkzD1sspYpubnaqBa4zTiTxgOXXdmc26Egl92BWQYCYMUFV9HNTAAKMB8RGmgbExESz2y4NcPdlF3pEaKFrvZCKQA=='};
+    throw {response: {status: 404}};
+  }};
+  const result = await extractMovyStreams({tmdbId: '550', title: 'Fight Club', type: 'movie', providerContext: {axios, commonHeaders: {}}});
+  assert.equal(result.length, 0);
+});
+
+test('VidRock decrypts AES-256-GCM URLs in sandbox and drops failing segment streams', async () => {
+  const {extractVidrockStreams, decryptVidrockUrl} = load('providers/extractors/vidrock.ts');
+  const key = Buffer.from('7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f', 'hex');
+  const enc = (plain) => {
+    const iv = Buffer.from('00112233445566778899aabb', 'hex');
+    const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const ct = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
+    const tag = c.getAuthTag();
+    return Buffer.concat([iv, ct, tag]).toString('base64url');
+  };
+  assert.equal(decryptVidrockUrl(enc('https://good.example/master.m3u8')), 'https://good.example/master.m3u8');
+
+  const axios = {get: async (url) => {
+    if (url === 'https://vidrock.to/api/movie/550') {
+      return {status: 200, data: {
+        Nova: {url: enc('https://good.example/master.m3u8'), language: 'English', type: 'hls'},
+        Atlas: {url: enc('https://bad.example/index.m3u8'), language: 'English', type: 'hls'},
+        Orion: {url: '', language: '', type: ''},
+      }};
+    }
+    if (url === 'https://good.example/master.m3u8') return {status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n720.m3u8\n'};
+    if (url === 'https://good.example/720.m3u8') return {status: 200, data: '#EXTM3U\n#EXTINF:6,\nseg.ts\n'};
+    if (url === 'https://bad.example/index.m3u8') return {status: 200, data: '#EXTM3U\n#EXTINF:6,\nseg.ts\n'};
+    if (url === 'https://bad.example/seg.ts') return {status: 403, data: ''};
+    return {status: 404, data: ''};
+  }};
+  const streams = await extractVidrockStreams({tmdbId: '550', isMovie: true, providerContext: {axios, commonHeaders: {}}});
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].server, 'VidRock - Nova');
+  assert.equal(streams[0].link, 'https://good.example/master.m3u8');
 });
 
 test('Cinejoy discovers player chunk, resolves active servers, and caches chunk', async () => {

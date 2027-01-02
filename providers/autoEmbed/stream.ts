@@ -5,6 +5,8 @@ import { extractCinejoyStreams } from "../extractors/cinejoy";
 import { extractMovyStreams } from "../extractors/movy";
 import { extractVidstuckStreams } from "../extractors/vidstuck";
 import { extractSt111477Streams } from "../extractors/st111477";
+import { extractVidrockStreams } from "../extractors/vidrock";
+import { vidboltExtractor } from "../extractors/vidbolt";
 
 export const getStream = async ({
   link: id,
@@ -121,6 +123,9 @@ export const getStream = async ({
     // 2. Fetch Cinejoy streams in parallel
     const cinejoyPromise = extractCinejoyStreams({
       tmdbId,
+      imdbId,
+      title,
+      year,
       season: Number(season),
       episode: Number(episode),
       type: effectiveType,
@@ -164,16 +169,46 @@ export const getStream = async ({
       return [] as Stream[];
     });
 
-    const [streamSkip, cjStreams, movyStreams, vsStreams, st111477Streams] = await Promise.all([
+    // 5. Fetch VidRock streams in parallel (vidrock.to)
+    const vidrockPromise = extractVidrockStreams({
+      tmdbId,
+      season: Number(season),
+      episode: Number(episode),
+      isMovie,
+      providerContext,
+      signal,
+    }).catch((err) => {
+      console.log("VidRock extraction error in MultiStream:", err);
+      return [] as Stream[];
+    });
+
+    // 6. Fetch VidBolt Orion streams in parallel for movies (api.movy.lol)
+    const vidboltPromise = isMovie
+      ? vidboltExtractor(
+          `https://vidbolt.xyz/movie/${tmdbId}?title=${encodeURIComponent(title || "")}&year=${encodeURIComponent(year || "")}${imdbId ? `&imdb=${encodeURIComponent(imdbId)}` : ""}`,
+          signal as AbortSignal,
+          providerContext.axios,
+          providerContext.cheerio,
+          providerContext.commonHeaders,
+          providerContext
+        ).catch(() => [] as Stream[])
+      : Promise.resolve([] as Stream[]);
+
+    const [streamSkip, cjStreams, movyStreams, vsStreams, st111477Streams, vrStreams, vbStreams] = await Promise.all([
       skipPromise,
       cinejoyPromise,
       movyPromise,
       vidstuckPromise,
       st111477Promise,
+      vidrockPromise,
+      vidboltPromise,
     ]);
     streams.push(...st111477Streams.map(stream => ({ ...stream, skip: streamSkip })));
 
     (cjStreams || []).forEach((s) => {
+      streams.push({ ...s, skip: streamSkip });
+    });
+    (vrStreams || []).forEach((s) => {
       streams.push({ ...s, skip: streamSkip });
     });
     (vsStreams || []).forEach((s) => {
@@ -182,12 +217,27 @@ export const getStream = async ({
     (movyStreams || []).forEach((s) => {
       streams.push({ ...s, skip: streamSkip });
     });
+    (vbStreams || []).forEach((s) => {
+      streams.push({
+        ...s,
+        server: s.server.startsWith("VidBolt") ? s.server : `VidBolt - ${s.server}`,
+        skip: streamSkip,
+      });
+    });
 
-    const cleanStreams = streams.filter(
-      (s) =>
-        !s.server.toLowerCase().includes("lisbon") &&
-        !s.link.includes("cheaptruckrepairs")
-    );
+    const seenStreamLinks = new Set<string>();
+    const cleanStreams = streams.filter((s) => {
+      if (!s?.link) return false;
+      if (
+        s.server.toLowerCase().includes("lisbon") ||
+        s.link.includes("cheaptruckrepairs")
+      ) {
+        return false;
+      }
+      if (seenStreamLinks.has(s.link)) return false;
+      seenStreamLinks.add(s.link);
+      return true;
+    });
 
     cleanStreams.sort((a, b) => {
       const aQual = parseInt(a.quality || "0", 10);

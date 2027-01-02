@@ -13,16 +13,20 @@ interface MovyServerConfig {
 
 const MOVY_SERVERS: MovyServerConfig[] = [
   { id: "miami", displayName: "Movy - Miami (Multi/4K)", mayHave4K: true },
-  { id: "boise", displayName: "Movy - Boise (Multi/4K)", mayHave4K: true },
-  { id: "atlanta", displayName: "Movy - Atlanta", quality: "1080" },
-  { id: "phoenix", displayName: "Movy - Phoenix", quality: "1080" },
-  { id: "austin", displayName: "Movy - Austin" },
-  { id: "delhi", displayName: "Movy - Delhi (Hindi)", audio: "Hindi" },
-  { id: "dallas", displayName: "Movy - Dallas" },
-  { id: "tampa", displayName: "Movy - Tampa" },
-  { id: "orlando", displayName: "Movy - Orlando" },
+  { id: "nashville", displayName: "Movy - Nashville" },
+  { id: "chicago", displayName: "Movy - Chicago" },
+  { id: "detroit", displayName: "Movy - Detroit", quality: "1080" },
   { id: "vegas", displayName: "Movy - Vegas" },
-  { id: "cancun", displayName: "Movy - Cancun" },
+  { id: "reno", displayName: "Movy - Reno" },
+  { id: "seattle", displayName: "Movy - Seattle" },
+  { id: "phoenix", displayName: "Movy - Phoenix", quality: "1080" },
+  { id: "portland", displayName: "Movy - Portland" },
+  { id: "austin", displayName: "Movy - Austin" },
+  { id: "munich", displayName: "Movy - Munich (German)", audio: "German" },
+  { id: "berlin", displayName: "Movy - Berlin (German)", audio: "German" },
+  { id: "paris", displayName: "Movy - Paris (French)", audio: "French" },
+  { id: "delhi", displayName: "Movy - Delhi (Hindi)", audio: "Hindi" },
+  { id: "cancun", displayName: "Movy - Cancun (Spanish)", audio: "Spanish" },
 ];
 
 const D_CONSTANTS = [
@@ -188,6 +192,86 @@ async function fetchSeed(
   return null;
 }
 
+function resolveRelativeUrl(base: string, rel: string): string {
+  if (/^https?:\/\//i.test(rel)) return rel;
+  if (rel.startsWith("//")) {
+    const protoMatch = base.match(/^(https?:)/i);
+    return `${protoMatch ? protoMatch[1] : "https:"}${rel}`;
+  }
+  try {
+    return new URL(rel, base).toString();
+  } catch {
+    const originMatch = base.match(/^(https?:\/\/[^/]+)/i);
+    const origin = originMatch ? originMatch[1] : "";
+    if (rel.startsWith("/")) return `${origin}${rel}`;
+    const cleanBase = base.split(/[?#]/)[0];
+    const dir = cleanBase.slice(0, cleanBase.lastIndexOf("/") + 1);
+    return `${dir}${rel.startsWith("./") ? rel.slice(2) : rel}`;
+  }
+}
+
+async function probeMovyStream(
+  stream: Stream,
+  axios: any,
+  signal?: AbortSignal
+): Promise<{ ok: boolean; type?: string }> {
+  try {
+    if (stream.type === "m3u8" || stream.type === "dash") {
+      const res = await axios.get(stream.link, {
+        headers: stream.headers,
+        timeout: 3500,
+        signal,
+        validateStatus: () => true,
+        responseType: "text",
+      });
+      if (!res || res.status < 200 || res.status >= 400) return { ok: false };
+      const ct = String(res.headers?.["content-type"] || "").toLowerCase();
+      const body = typeof res.data === "string" ? res.data : "";
+      if (ct.includes("dash+xml") || body.includes("<MPD")) {
+        return { ok: true, type: "dash" };
+      }
+      if (!body.includes("#EXTM3U")) return { ok: false };
+      const nextLine = body
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.length > 0 && !l.startsWith("#"));
+      if (!nextLine) return { ok: false };
+      const nextUrl = resolveRelativeUrl(stream.link, nextLine);
+      const isMaster = body.includes("#EXT-X-STREAM-INF");
+      const res2 = await axios.get(nextUrl, {
+        headers: isMaster
+          ? stream.headers
+          : { ...(stream.headers || {}), Range: "bytes=0-1023" },
+        timeout: 3500,
+        signal,
+        validateStatus: () => true,
+        responseType: isMaster ? "text" : "arraybuffer",
+      });
+      if (!res2 || res2.status < 200 || res2.status >= 400) return { ok: false };
+      if (isMaster) {
+        const subBody = typeof res2.data === "string" ? res2.data : "";
+        if (!subBody.includes("#EXTM3U")) return { ok: false };
+      }
+      return { ok: true, type: "m3u8" };
+    }
+    const res = await axios.get(stream.link, {
+      headers: { ...(stream.headers || {}), Range: "bytes=0-4095" },
+      timeout: 3500,
+      signal,
+      validateStatus: () => true,
+      responseType: "arraybuffer",
+    });
+    if (!res || res.status < 200 || res.status >= 400) return { ok: false };
+    const ct = String(res.headers?.["content-type"] || "").toLowerCase();
+    return {
+      ok: !ct.includes("text/html") && !ct.includes("application/json"),
+      type: stream.type,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function extractMovyStreams({
   tmdbId,
   imdbId,
@@ -232,7 +316,7 @@ export async function extractMovyStreams({
   };
 
   const queryParams: any = {
-    title: encodeURIComponent(title || ""),
+    title: title || "",
     mediaType: isMovie ? "movie" : "tv",
     year: year || "",
     tmdbId: String(tmdbId),
@@ -318,7 +402,11 @@ export async function extractMovyStreams({
           if (isMaster) continue;
 
           const q = extractQuality(src.quality) || server.quality;
-          const isM3u8 = src.url.includes(".m3u8");
+          const isMp4 =
+            src.url.includes(".mp4") ||
+            src.url.includes("/mp4/") ||
+            src.url.includes(".mkv");
+          const isMpd = src.url.includes(".mpd");
           const label = src.quality
             ? `${server.displayName} (${src.quality})`
             : server.displayName;
@@ -326,7 +414,7 @@ export async function extractMovyStreams({
           streams.push({
             server: label,
             link: src.url,
-            type: isM3u8 ? "m3u8" : "mp4",
+            type: isMpd ? "dash" : isMp4 ? "mp4" : "m3u8",
             quality: q,
             subtitles: subtitles.length ? subtitles : undefined,
             headers: streamHeaders,
@@ -339,5 +427,26 @@ export async function extractMovyStreams({
   });
 
   await Promise.allSettled(tasks);
-  return streams;
+
+  const probeCache = new Map<string, Promise<{ ok: boolean; type?: string }>>();
+  const probed = await Promise.all(
+    streams.map((stream) => {
+      let check = probeCache.get(stream.link);
+      if (!check) {
+        check = probeMovyStream(stream, axios, signal);
+        probeCache.set(stream.link, check);
+      }
+      return check;
+    })
+  );
+  const verified: Stream[] = [];
+  for (let i = 0; i < streams.length; i++) {
+    if (!probed[i].ok) continue;
+    verified.push(
+      probed[i].type && probed[i].type !== streams[i].type
+        ? { ...streams[i], type: probed[i].type! }
+        : streams[i]
+    );
+  }
+  return verified;
 }

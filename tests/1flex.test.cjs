@@ -159,3 +159,39 @@ test("1flex stream module uses peak/dcloud fallback (never legacy tik) and merge
   assert.equal(queriedUrls.some((u) => u.includes("s=tik")), false);
   assert.equal(queriedUrls.some((u) => u.includes("s=peak")), true);
 });
+
+test("extractVidyStreams uses all 15 active vidy.st routes, skips retired ones, and does not double-encode title", async () => {
+  const { extractVidyStreams } = loadTs("providers/1flex/vidy.ts");
+  const called = [];
+  const mockAxios = {
+    get: async (url, config = {}) => {
+      called.push({ url, params: config.params });
+      if (url.includes("/seed?")) {
+        return { status: 200, data: { seed: "testseed12", ttlMs: 30000 } };
+      }
+      return { status: 404, data: "" };
+    },
+  };
+
+  await extractVidyStreams({
+    tmdbId: "550",
+    isMovie: true,
+    title: "Fight Club",
+    year: "1999",
+    imdbId: "tt0137523",
+    dbBase: "https://db.1flow.st",
+    axios: mockAxios,
+  });
+
+  const sourceCalls = called.filter((c) => c.url.endsWith("/sources"));
+  assert.equal(sourceCalls.length, 15);
+  for (const dead of ["/oakland/", "/dallas/", "/boise/"]) {
+    assert.equal(sourceCalls.some((c) => c.url.includes(dead)), false);
+  }
+  for (const added of ["/detroit/", "/portland/", "/nashville/", "/munich/", "/berlin/", "/paris/", "/cancun/"]) {
+    assert.equal(sourceCalls.some((c) => c.url.includes(added)), true);
+  }
+  for (const call of sourceCalls) {
+    assert.equal(call.params.title, "Fight Club");
+  }
+});
