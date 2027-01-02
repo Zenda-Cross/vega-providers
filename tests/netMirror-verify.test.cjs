@@ -1354,3 +1354,89 @@ test("NetMirror search reads wrapped results and falls back to matching catalog 
     assert.equal(hits[0].tag, "2017");
   }
 });
+
+test("DisneyMirror search falls back to /mobile/hs/search.php, ott=hs cookie, and refreshes Invalid User session", async () => {
+  const nm = loadNetMirror();
+  const seen = [];
+  let refreshed = false;
+  const ctx = {
+    cheerio,
+    kvStore: createKvStore({
+      netmirror_base_url: { baseUrl: "https://provider.example", ts: Date.now() },
+      t_hash_t: "old-token",
+      t_hash_t_data: { token: "old-token", ts: Date.now() },
+    }),
+    axios: {
+      get: async (url, config = {}) => {
+        const cookie = config.headers?.Cookie || "";
+        const u = new URL(url);
+        seen.push({ path: u.pathname, cookie });
+        if (u.pathname === "/mobile/home") {
+          return {
+            status: 200,
+            headers: {},
+            data: buildGateHtml({ scriptBody: LIVE_GATE_SCRIPT }),
+          };
+        }
+        if (url.startsWith("https://userver.")) {
+          return { status: 302, headers: {}, data: "" };
+        }
+        if (!refreshed && u.pathname === "/mobile/search.php") {
+          return { status: 200, headers: {}, data: { status: "n", error: "Invalid User" } };
+        }
+        if (u.pathname === "/mobile/search.php") {
+          return { status: 200, headers: {}, data: { searchResult: [] } };
+        }
+        if (u.pathname === "/mobile/hs/search.php" && /ott=dp/.test(cookie)) {
+          return { status: 200, headers: {}, data: { searchResult: [] } };
+        }
+        if (u.pathname === "/mobile/hs/search.php" && /ott=hs/.test(cookie)) {
+          return {
+            status: 200,
+            headers: {},
+            data: { searchResult: [{ id: "hs501", t: "Loki", y: "2021", ott: "hs" }] },
+          };
+        }
+        if (u.pathname === "/mobile/hs/post.php" && /ott=hs/.test(cookie)) {
+          return { status: 200, headers: {}, data: { title: "Loki", year: "2021" } };
+        }
+        if (u.pathname === "/mobile/hs/post.php" && /ott=dp/.test(cookie)) {
+          return { status: 404, headers: {}, data: "Not Found" };
+        }
+        throw new Error(`Unexpected GET ${url} (${cookie})`);
+      },
+      post: async (url) => {
+        if (url.includes("/mobile/verify2.php")) {
+          refreshed = true;
+          return {
+            status: 200,
+            headers: { "set-cookie": [`t_hash_t=${VALID_TOKEN}; path=/`] },
+            data: { statusup: "All Done" },
+          };
+        }
+        throw new Error(`Unexpected POST ${url}`);
+      },
+    },
+  };
+
+  const posts = await nm.netMirrorSearch({
+    searchQuery: "Loki",
+    page: 1,
+    prefix: "hs",
+    providerContext: ctx,
+  });
+  assert.equal(refreshed, true);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].title, "Loki");
+  assert.equal(posts[0].link, "hs501|hs|Loki");
+  assert.ok(seen.some((s) => s.path === "/mobile/hs/search.php" && /ott=hs/.test(s.cookie)));
+
+  // Opening the returned DisneyMirror result also falls back from ott=dp to ott=hs.
+  const meta = await nm.netMirrorGetMeta({
+    link: posts[0].link,
+    prefix: "hs",
+    providerContext: ctx,
+  });
+  assert.equal(meta.title, "Loki");
+  assert.equal(meta.type, "movie");
+});

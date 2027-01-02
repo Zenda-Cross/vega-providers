@@ -1237,6 +1237,13 @@ function searchText(value: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
+const replaceOttCookie = (cookieStr: string, ott: string): string => {
+  if (/(?:^|;\s*)ott=/i.test(cookieStr)) {
+    return cookieStr.replace(/(^|;\s*)ott=[^;]*/i, `$1ott=${ott}`);
+  }
+  return mergeCookieHeaders(cookieStr, `ott=${ott}`);
+};
+
 export const netMirrorSearch = async ({
   searchQuery,
   page,
@@ -1255,30 +1262,106 @@ export const netMirrorSearch = async ({
   const needle = searchText(query || "");
   if (!needle || signal?.aborted) return [];
   let baseUrl = await getNetMirrorBaseUrl(providerContext);
-  const cookies = await getNetMirrorCookie(providerContext, prefix);
+  let cookies = await getNetMirrorCookie(providerContext, prefix);
   const t = Math.round(Date.now() / 1000);
+  const matches = (title: string) => searchText(title).includes(needle);
+  const encodedQuery = encodeURIComponent(query);
+
+  const buildAttempts = (cookieStr: string): Array<{ path: string; cookieStr: string }> => {
+    const genericPath = `/mobile/search.php?s=${encodedQuery}&t=${t}`;
+    if (prefix === "hs") {
+      const hsPath = `/mobile/hs/search.php?s=${encodedQuery}&t=${t}`;
+      const dpCookies = replaceOttCookie(cookieStr, "dp");
+      const hsCookies = replaceOttCookie(cookieStr, "hs");
+      return [
+        { path: genericPath, cookieStr: dpCookies },
+        { path: hsPath, cookieStr: dpCookies },
+        { path: hsPath, cookieStr: hsCookies },
+        { path: genericPath, cookieStr: hsCookies },
+      ];
+    }
+    if (prefix === "pv") {
+      return [
+        { path: genericPath, cookieStr },
+        { path: `/mobile/pv/search.php?s=${encodedQuery}&t=${t}`, cookieStr },
+      ];
+    }
+    return [{ path: genericPath, cookieStr }];
+  };
+
   let posts: Post[] | undefined;
+  let sawValidResponse = false;
+  let refreshedSession = false;
   let status: number | undefined;
-  try {
-    const result = await netMirrorRequest(providerContext, {
-      method: "get",
-      baseUrl,
-      path: `/mobile/search.php?s=${encodeURIComponent(query)}&t=${t}`,
-      cookieStr: cookies,
-      signal,
-      allowCloudflarePrompt: true,
-    });
-    baseUrl = result.baseUrl;
-    status = result.response?.status;
-    posts = parseSearchPosts(result.response, prefix);
-  } catch {
-    // A transport failure can still be served from the last catalog.
+  const candidateMap = new Map<string, Post>();
+  const attempts = buildAttempts(cookies);
+
+  for (let i = 0; i < attempts.length; i++) {
+    if (signal?.aborted) return [];
+    let attempt = attempts[i];
+    try {
+      let result = await netMirrorRequest(providerContext, {
+        method: "get",
+        baseUrl,
+        path: attempt.path,
+        cookieStr: attempt.cookieStr,
+        signal,
+        allowCloudflarePrompt: i === 0,
+      });
+      baseUrl = result.baseUrl;
+      status = result.response?.status;
+
+      if (!refreshedSession && isInvalidSessionBody(parseJsonBody(result.response?.data))) {
+        refreshedSession = true;
+        const freshCookies = await refreshNetMirrorSessionCookie(
+          providerContext,
+          baseUrl,
+          prefix
+        );
+        if (freshCookies) {
+          cookies = freshCookies;
+          const updated = buildAttempts(cookies);
+          for (let j = i; j < attempts.length; j++) attempts[j] = updated[j];
+          attempt = attempts[i];
+          result = await netMirrorRequest(providerContext, {
+            method: "get",
+            baseUrl,
+            path: attempt.path,
+            cookieStr: attempt.cookieStr,
+            signal,
+            allowCloudflarePrompt: false,
+          });
+          baseUrl = result.baseUrl;
+          status = result.response?.status;
+        }
+      }
+
+      const parsed = parseSearchPosts(result.response, prefix);
+      if (parsed !== undefined) {
+        sawValidResponse = true;
+        posts = parsed;
+        for (const post of parsed) {
+          const id = post.link.split("|")[0];
+          if (matches(post.title) && !candidateMap.has(id)) {
+            candidateMap.set(id, post);
+          }
+        }
+        // Stop early once we have matching candidates or when the primary endpoint returns
+        // non-empty results for the default Netflix mirror.
+        if (candidateMap.size > 0 || (prefix === "" && parsed.length > 0)) {
+          cookies = attempt.cookieStr;
+          break;
+        }
+      }
+    } catch {
+      // Try remaining endpoints/cookies or fall back to cached catalog titles.
+    }
   }
   if (signal?.aborted) return [];
 
-  const matches = (title: string) => searchText(title).includes(needle);
-  const candidates = posts?.filter(post => matches(post.title)) ?? [];
-  if (!posts || posts.length > 0) {
+  if (sawValidResponse && !posts) posts = [];
+  const candidates = Array.from(candidateMap.values());
+  if (!sawValidResponse || (posts && posts.length > 0)) {
     const cached = await providerContext.kvStore?.get<{
       timestamp: number;
       titles: [string, string][];
@@ -1304,33 +1387,47 @@ export const netMirrorSearch = async ({
         aspectRatio: prefix === "pv" ? 16 / 9 : undefined,
       });
     }
-    if (!posts && !candidates.length) {
+    if (!sawValidResponse && !candidates.length) {
       throw new Error(`NetMirror search unavailable${status ? ` (HTTP ${status})` : ""}.`);
     }
   }
 
   // Search is shared across services. Confirm the ID on the same service
   // that getMeta will use, including when the result omits its OTT field.
+  // For DisneyMirror, try both ott=dp and ott=hs since Hotstar titles split across both.
   const prefixPath = prefix ? `${prefix}/` : "";
+  const verifyCookieOrder =
+    prefix === "hs"
+      ? [
+          cookies,
+          /(?:^|;\s*)ott=hs/i.test(cookies)
+            ? replaceOttCookie(cookies, "dp")
+            : replaceOttCookie(cookies, "hs"),
+        ]
+      : [cookies];
   const verify = async (post: Post): Promise<Post | undefined> => {
     const id = post.link.split("|")[0];
-    try {
-      const { response } = await netMirrorRequest(providerContext, {
-        method: "get",
-        baseUrl,
-        path: `/mobile/${prefixPath}post.php?id=${encodeURIComponent(id)}&t=${t}`,
-        cookieStr: cookies,
-        signal,
-        timeout: 5000,
-        allowCloudflarePrompt: false,
-      });
-      const details = readTitleResponse(response, "details");
-      const title = typeof details.title === "string" ? details.title.trim() : "";
-      if (!title || !matches(title)) return;
-      return { ...post, title, link: `${id}|${prefix}|${encodeURIComponent(title)}` };
-    } catch {
-      return undefined;
+    for (const cookieStr of verifyCookieOrder) {
+      try {
+        const { response } = await netMirrorRequest(providerContext, {
+          method: "get",
+          baseUrl,
+          path: `/mobile/${prefixPath}post.php?id=${encodeURIComponent(id)}&t=${t}`,
+          cookieStr,
+          signal,
+          timeout: 5000,
+          allowCloudflarePrompt: false,
+        });
+        const details = readTitleResponse(response, "details");
+        const title = typeof details.title === "string" ? details.title.trim() : "";
+        if (!title) continue;
+        if (!matches(title)) return;
+        return { ...post, title, link: `${id}|${prefix}|${encodeURIComponent(title)}` };
+      } catch {
+        // Try alternate ott cookie for hs if available.
+      }
     }
+    return undefined;
   };
 
   const start = Math.max(0, ((page || 1) - 1) * 12);
@@ -2000,6 +2097,7 @@ export const netMirrorGetMeta = async ({
       allowCloudflarePrompt: true,
     }
   );
+  let activeCookies = cookies;
   if (isInvalidSessionBody(parseJsonBody(res?.data))) {
     const freshCookies = await refreshNetMirrorSessionCookie(
       providerContext,
@@ -2007,13 +2105,39 @@ export const netMirrorGetMeta = async ({
       prefix
     );
     if (freshCookies) {
+      activeCookies = freshCookies;
       ({ response: res } = await netMirrorRequest(providerContext, {
         method: "get",
         baseUrl: effectiveBaseUrl,
         path: `/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
-        cookieStr: freshCookies,
+        cookieStr: activeCookies,
         allowCloudflarePrompt: false,
       }));
+    }
+  }
+  if (prefix === "hs" && !isInvalidSessionBody(parseJsonBody(res?.data))) {
+    const body = parseJsonBody(res?.data);
+    const inner = parseJsonBody(body?.data) ?? body;
+    const missingDetails =
+      !res ||
+      res.status < 200 ||
+      res.status >= 300 ||
+      !body ||
+      body.success === false ||
+      body.error ||
+      !inner?.title;
+    if (missingDetails) {
+      const altCookies = replaceOttCookie(activeCookies, "hs");
+      const alt = await netMirrorRequest(providerContext, {
+        method: "get",
+        baseUrl: effectiveBaseUrl,
+        path: `/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
+        cookieStr: altCookies,
+        allowCloudflarePrompt: false,
+      });
+      if (alt.response && alt.response.status >= 200 && alt.response.status < 300) {
+        res = alt.response;
+      }
     }
   }
   const data = readTitleResponse(res, "details");
