@@ -1,0 +1,876 @@
+{
+  "id": "vega-nuvio-compat",
+  "name": "Vega Providers (Nuvio Adapter)",
+  "version": "1.1.0",
+  "scrapers": [
+    {
+      "id": "1cinevood",
+      "name": "Cinewood",
+      "description": "Cinewood (auto-adapted from Vega)",
+      "version": "1.42",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/1cinevood.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/1cinevood.png"
+    },
+    {
+      "id": "1flex",
+      "name": "1Flex",
+      "description": "1Flex (auto-adapted from Vega)",
+      "version": "1.2.0",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/1flex.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/1flex.png"
+    },
+    {
+      "id": "4khdhub",
+      "name": "4khdHub",
+      "description": "High-quality MKV/MP4 HubCloud streams",
+      "version": "2.25",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/4khdhub.js",
+      "enabled": true,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/4khdhub.png"
+    },
+    {
+      "id": "aniDream",
+      "name": "AniDream",
+      "description": "AniDream (auto-adapted from Vega)",
+      "version": "1.10",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/aniDream.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/aniDream.png"
+    },
+    {
+      "id": "anikoto",
+      "name": "Anikoto",
+      "description": "Anikoto (auto-adapted from Vega)",
+      "version": "2.5",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/anikoto.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/anikoto.png"
+    },
+    {
+      "id": "animesalt",
+      "name": "AnimeSalt",
+      "description": "AnimeSalt (auto-adapted from Vega)",
+      "version": "1.6",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/animesalt.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/animesalt.png"
+    },
+    {
+      "id": "animesub",
+      "name": "AnimeSub+",
+      "description": "AnimeSub+ (auto-adapted from Vega)",
+      "version": "2.1",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/animesub.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "logo": "https://animesub.duckdns.org/assets/logo.png"
+    },
+    {
+      "id": "animeworld",
+      "name": "AnimeWorld",
+      "description": "AnimeWorld (auto-adapted from Vega)",
+      "version": "1.2",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/animeworld.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/animeworld.png"
+    },
+    {
+      "id": "autoEmbed",
+      "name": "MultiStream",
+      "description": "Multi-server streams via Cinemeta IMDb lookup",
+      "version": "3.16",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/autoEmbed.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/autoEmbed.png"
+    },
+    {
+      "id": "castle",
+      "name": "Castle TV",
+      "description": "Castle TV (auto-adapted from Vega)",
+      "version": "1.5",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/castle.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/castle.png"
+    },
+    {
+      "id": "cncverse",
+      "name": "CNCVerse",
+      "description": "CNCVerse (auto-adapted from Vega)",
+      "version": "1.10",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/cncverse.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/cncverse.png"
+    },
+    {
+      "id": "disneyMirror",
+      "name": "DisneyMirror",
+      "description": "DisneyMirror (auto-adapted from Vega)",
+      "version": "2.13",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/disneyMirror.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/disneyMirror.webp"
+    },
+    {
+      "id": "dramacool",
+      "name": "DramaCool",
+      "description": "DramaCool (auto-adapted from Vega)",
+      "version": "1.5",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/dramacool.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/dramacool.png"
+    },
+    {
+      "id": "drive",
+      "name": "MoviesDrive",
+      "description": "MoviesDrive (auto-adapted from Vega)",
+      "version": "2.35",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/drive.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/drive.png"
+    },
+    {
+      "id": "extraflix",
+      "name": "ExtraFlix",
+      "description": "ExtraFlix (auto-adapted from Vega)",
+      "version": "1.4",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/extraflix.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/extraflix.png"
+    },
+    {
+      "id": "gokuHD",
+      "name": "GokuHD",
+      "description": "GokuHD (auto-adapted from Vega)",
+      "version": "1.9",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/gokuHD.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/gokuHD.png"
+    },
+    {
+      "id": "hdhub4u",
+      "name": "HdHub4u",
+      "description": "HdHub4u (auto-adapted from Vega)",
+      "version": "2.34",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdhub4u.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/hdhub4u.png"
+    },
+    {
+      "id": "hdplay4u",
+      "name": "HDPlay4u",
+      "description": "HDPlay4u (auto-adapted from Vega)",
+      "version": "1.3",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdplay4u.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/hdplay4u.png"
+    },
+    {
+      "id": "kartoons2",
+      "name": "Kartoons2",
+      "description": "Kartoons2 (auto-adapted from Vega)",
+      "version": "1.03",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/kartoons2.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kartoons.png"
+    },
+    {
+      "id": "katmovies",
+      "name": "KatMoviesHd",
+      "description": "KatMoviesHd (auto-adapted from Vega)",
+      "version": "1.45",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/katmovies.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/katmovies.png"
+    },
+    {
+      "id": "kickAssAnime",
+      "name": "KickAssAnime",
+      "description": "Subbed and dubbed anime streams",
+      "version": "1.9",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/kickAssAnime.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kickAssAnime.png"
+    },
+    {
+      "id": "kissKh",
+      "name": "KissKh",
+      "description": "KissKh (auto-adapted from Vega)",
+      "version": "1.7",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/kissKh.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kissKh.png"
+    },
+    {
+      "id": "kmMovies",
+      "name": "KmMovies",
+      "description": "KmMovies (auto-adapted from Vega)",
+      "version": "2.40",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/kmMovies.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/kmMovies.png"
+    },
+    {
+      "id": "luxMovies",
+      "name": "RogMovies",
+      "description": "RogMovies (auto-adapted from Vega)",
+      "version": "2.41",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/luxMovies.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "hi",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/luxMovies.png"
+    },
+    {
+      "id": "mod",
+      "name": "MoviesMod",
+      "description": "MoviesMod (auto-adapted from Vega)",
+      "version": "2.20",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/mod.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/mod.png"
+    },
+    {
+      "id": "movieBoxWeb",
+      "name": "MovieBox Web",
+      "description": "MovieBox Web (auto-adapted from Vega)",
+      "version": "2.18",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/movieBoxWeb.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/movieBoxWeb.png"
+    },
+    {
+      "id": "movielinkdb",
+      "name": "MovieLinkBD",
+      "description": "MovieLinkBD (auto-adapted from Vega)",
+      "version": "1.07",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/movielinkdb.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "hi",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/movielinkdb.png"
+    },
+    {
+      "id": "movies4u",
+      "name": "Movies4U",
+      "description": "Movies4U (auto-adapted from Vega)",
+      "version": "1.37",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/movies4u.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/movies4u.png"
+    },
+    {
+      "id": "moviezwap",
+      "name": "MoviezWap",
+      "description": "MoviezWap (auto-adapted from Vega)",
+      "version": "1.5",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/moviezwap.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "hi",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/moviezwap.png"
+    },
+    {
+      "id": "mxplayer",
+      "name": "MX Player",
+      "description": "Indian movies and shows with multi-audio HLS",
+      "version": "1.5",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/mxplayer.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "hi",
+        "ta",
+        "te",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/mxplayer.png"
+    },
+    {
+      "id": "netflixMirror",
+      "name": "NetflixMirror",
+      "description": "NetflixMirror (auto-adapted from Vega)",
+      "version": "2.22",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/netflixMirror.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/netflixMirror.webp"
+    },
+    {
+      "id": "piratexplay",
+      "name": "PirateXPlay",
+      "description": "PirateXPlay (auto-adapted from Vega)",
+      "version": "1.1",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/piratexplay.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/piratexplay.png"
+    },
+    {
+      "id": "primeMirror",
+      "name": "PrimeMirror",
+      "description": "PrimeMirror (auto-adapted from Vega)",
+      "version": "2.21",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/primeMirror.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/primeMirror.webp"
+    },
+    {
+      "id": "rareanimes",
+      "name": "Rareanimes",
+      "description": "Rareanimes (auto-adapted from Vega)",
+      "version": "1.5",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/rareanimes.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "hi",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/rareanimes.png"
+    },
+    {
+      "id": "showbox",
+      "name": "ShowBox",
+      "description": "ShowBox (auto-adapted from Vega)",
+      "version": "1.9",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/showbox.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/showbox.png"
+    },
+    {
+      "id": "topmovies",
+      "name": "TopMovies",
+      "description": "TopMovies (auto-adapted from Vega)",
+      "version": "1.24",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/topmovies.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "hi",
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/topmovies.png"
+    },
+    {
+      "id": "uhd",
+      "name": "UHDMovies",
+      "description": "UHDMovies direct links (skips automatically if WAF triggers)",
+      "version": "2.8",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/uhd.js",
+      "enabled": true,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/uhd.webp"
+    },
+    {
+      "id": "vega",
+      "name": "VMovies",
+      "description": "VMovies (auto-adapted from Vega)",
+      "version": "2.57",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vega.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/vega.png"
+    },
+    {
+      "id": "zeefliz",
+      "name": "Zeefliz",
+      "description": "Zeefliz (auto-adapted from Vega)",
+      "version": "1.45",
+      "author": "Zenda-Cross",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/zeefliz.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en"
+      ],
+      "logo": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/zeefliz.jpg"
+    }
+  ]
+}
